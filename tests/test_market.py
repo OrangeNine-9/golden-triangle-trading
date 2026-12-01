@@ -379,7 +379,7 @@ class TradingTests(unittest.TestCase):
                 self.assertTrue(demo["trades"])
                 self.assertTrue(all(c["errors"]==0 for c in run.reconcile.report(demo)["checks"]))
 
-    def test_release_data_matches_source_and_cover_precedes_all_replays(self):
+    def test_release_data_and_cover_match_latest_workbook(self):
         from openpyxl import load_workbook
         from src.distribution import TEMPLATE
         bars,ticks,_=run.historical()
@@ -389,8 +389,16 @@ class TradingTests(unittest.TestCase):
                              [(b["date"],b["close"],b["vol"]) for b in bars[:len(daily)]])
             self.assertEqual(book["逐笔成交样本"].max_row,1)
         self.assertEqual(len(ticks),29633)
-        overview=[b for b in bars if b["date"]<replay.SAMPLE][-120:]
-        self.assertEqual((len(overview),overview[-1]["date"]),(120,"2020-08-12"))
+        for years,view in run.cover_history().items():
+            current=bars[-1]["date"]
+            self.assertEqual(view["last"],current)
+            self.assertEqual(view["bars"][-1]["close"],bars[-1]["close"])
+            self.assertEqual(int(view["first"][:4]),int(current[:4])-years)
+            selected=[b for b in bars if view["first"]<=b["date"]<=current]
+            self.assertEqual(sum(c["vol"] for c in view["bars"]),sum(b["vol"] for b in selected))
+            self.assertEqual(view["bars"][0]["open"],selected[0]["open"])
+            self.assertEqual(max(c["high"] for c in view["bars"]),max(b["high"] for b in selected))
+            self.assertEqual(min(c["low"] for c in view["bars"]),min(b["low"] for b in selected))
 
     def test_news_releases_only_as_market_clock_advances(self):
         for mode,start in [("lab",m.CONT),("history",m.START),("sim",m.START)]:

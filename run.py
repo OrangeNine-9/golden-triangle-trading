@@ -41,6 +41,31 @@ def historical():
 
 
 @lru_cache(maxsize=1)
+def cover_history():
+    from datetime import date
+    bars=historical()[0]
+    end=date.fromisoformat(bars[-1]["date"])
+    result={}
+    for years in (1,3,5):
+        try: start=end.replace(year=end.year-years)
+        except ValueError: start=end.replace(year=end.year-years,day=28)
+        selected=[b for b in bars if b["date"]>=start.isoformat()]
+        candles=[];previous_key=None
+        for b in selected:
+            d=date.fromisoformat(b["date"])
+            key=d.isocalendar()[:2] if years!=5 else (d.year,d.month)
+            if key!=previous_key:
+                candles.append({k:b[k] for k in ("date","open","high","low","close","vol")})
+                previous_key=key
+            else:
+                c=candles[-1]
+                c.update(date=b["date"],high=max(c["high"],b["high"]),low=min(c["low"],b["low"]),
+                         close=b["close"],vol=c["vol"]+b["vol"])
+        result[years]=dict(first=selected[0]["date"],last=bars[-1]["date"],period="月 K" if years==5 else "周 K",bars=candles)
+    return result
+
+
+@lru_cache(maxsize=1)
 def valuations():
     with closing(load_workbook(WORKBOOK, read_only=True, data_only=True)) as book:
         if "估值参数" in book.sheetnames:
@@ -545,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,(ROOT/"src"/name).read_bytes(),typ+"; charset=utf-8")
 
             if url.path=="/api/overview":
-                return self.reply(200,[b for b in historical()[0] if b["date"]<replay.SAMPLE][-120:])
+                return self.reply(200,cover_history())
             if url.path=="/api/sample":
                 if mode=="history": return self.reply(200,{"rows":[],"audit":{}})
                 bars,ticks,audit=historical(); offset=max(0,int(q.get("offset",[0])[0]))
