@@ -117,6 +117,23 @@ def ordered(rows,side):
     return sorted(rows,key=lambda x:((-x["p"] if side==BUY else x["p"]),x["seq"]))
 
 
+def queue_position(s,order):
+    if s["mode"]!="lab" or not order["left"]: return None
+    same_count=same_shares=better_shares=0
+    opposite=[]
+    for row in active_orders(s):
+        if row["side"]!=order["side"]:
+            opposite.append(row["p"])
+        elif row["p"]==order["p"]:
+            if row["seq"]<order["seq"]:
+                same_count+=1
+                same_shares+=row["left"]
+        elif (row["p"]>order["p"] if order["side"]==BUY else row["p"]<order["p"]):
+            better_shares+=row["left"]
+    best=(min(opposite) if order["side"]==BUY else max(opposite)) if opposite else None
+    return dict(sameCount=same_count,sameShares=same_shares,betterShares=better_shares,opposite=best)
+
+
 def crosses(side,limit,quote):
     return limit>=quote if side==BUY else limit<=quote
 
@@ -172,9 +189,16 @@ def submit(s,data):
         raise ValueError("可用资金不足")
     if side==SELL and n>a["sellable"]: raise ValueError("可卖股份不足；当日买入下一交易日可卖")
     opp=SELL if side==BUY else BUY
-    existing=ordered([x for x in active_orders(s) if x["side"]==opp and x["kind"]==kind],opp)
-    if not market and any(x["who"]==who and crosses(side,p,x["p"]) for x in existing):
-        raise ValueError("报价会与自己的挂单成交，请先撤销对应余单")
+    matches=[]
+    if not market:
+        remaining=n
+        for other in ordered([x for x in active_orders(s) if x["side"]==opp],opp):
+            if not remaining or not crosses(side,p,other["p"]): break
+            if other["who"]==who:
+                raise ValueError("报价会与自己的挂单成交，请先撤销对应余单")
+            qty=min(remaining,other["left"])
+            matches.append((other,qty))
+            remaining-=qty
     s["seq"]+=1
     o=dict(id=s["seq"],seq=s["seq"],day=s["day"],t=s["t"],who=who,side=side,p=p,n=n,left=n,
            gross=0,fees=[0,0,0],status="已报未成",kind=kind,canceled=0)
@@ -186,9 +210,7 @@ def submit(s,data):
     if market:
         take_visible(s,o,"限价")
     else:
-        for other in existing:
-            if not o["left"] or not crosses(side,p,other["p"]): break
-            q=min(o["left"],other["left"])
+        for other,q in matches:
             record_price(s,other["p"],q,f'{other["id"]}/{o["id"]}')
             fill(s,other,other["p"],q,o["id"])
             fill(s,o,other["p"],q,other["id"])
@@ -198,9 +220,10 @@ def take_visible(s,o,kind):
     opp=SELL if o["side"]==BUY else BUY
     for bg in ordered([b for b in s["book"].values() if b["side"]==opp and b["kind"]==kind],opp):
         if not o["left"] or not crosses(o["side"],o["p"],bg["p"]): break
-        q=min(o["left"],bg["n"],bg["avail"])
+        available=min(bg["n"],bg["avail"])
+        q=min(o["left"],available)
         if q:
-            bg["avail"]-=q
+            bg["avail"]=available-q
             fill(s,o,bg["p"],q,bg["id"])
 
 
@@ -227,6 +250,13 @@ def background_flow(s,side,p,n,ident,kind,auction_price=None):
     return n
 
 
+def trim_book(s):
+    # The public print and the account queue can consume different resting orders.
+    s["book"]={k:r for k,r in s["book"].items() if r["n"]}
+    for row in s["book"].values():
+        row["avail"]=min(row["avail"],row["n"])
+
+
 def auction(s,ident):
     book=list(s["book"].values())
     bids=ordered([x for x in book if x["side"]==BUY],BUY)
@@ -250,7 +280,7 @@ def auction(s,ident):
         b["n"]-=q; a["n"]-=q
         if not b["n"]: i+=1
         if not a["n"]: j+=1
-    s["book"]={k:v for k,v in s["book"].items() if v["n"]}
+    trim_book(s)
 
 
 def tape(seed,prev,style):
@@ -331,7 +361,7 @@ def consume_frame(s,frame):
         q=min(size,bg["n"])
         record_price(s,bg["p"],q,bg["id"])
         bg["n"]-=q; size-=q
-    s["book"]={k:v for k,v in s["book"].items() if v["n"]}
+    trim_book(s)
 
 
 def advance(s,frames,target):

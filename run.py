@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from openpyxl import load_workbook
 from src import trading as m
-from src import replay, accounts, tick_detail
+from src import replay, accounts, tick_detail, reconcile
 
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/"data"
@@ -159,7 +159,7 @@ def state_view(s):
     v["trades"]=s["trades"][-250:][::-1]; v["ledger"]=s["ledger"][-250:][::-1]
     active=list(m.active_orders(s))
     v["working"]=[dict(o, reserve=m.reserved(o,lab)) for o in reversed(active)]
-    v["levels"]=active if lab else list(s["book"].values())
+    v["levels"]=active if lab else [dict(r,avail=min(r["avail"],r["n"])) for r in s["book"].values()]
     v["summary"]=m.bar(s)
     cutoff = s["day"] if s["mode"]=="history" else s.get("anchorDay",BASE)
     basis = next((v for v in reversed(valuations()) if v[0]<=cutoff), None)
@@ -453,6 +453,16 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path=="/api/archive":
                     row=db.execute("select archive from day where mode=? and date=?",(s.get("room",mode),q.get("date",[""])[0])).fetchone()
                     if row and row[0]: return self.reply(200,unpack(row[0]))
+                if url.path=="/api/checks":
+                    if q.get("rev")!=[str(s["rev"])]:
+                        return self.reply(409,{"error":"行情已更新，请刷新核对结果"})
+                    args={}
+                    if mode=="sim":
+                        args["frames"]=read_tape(db,s)
+                    elif mode=="history":
+                        if s["day"]==replay.SAMPLE: args["raw"]=sample_ordered()
+                        else: args["bar"]=next(b for b in historical()[0] if b["date"]==s["day"])
+                    return self.reply(200,reconcile.report(s,**args))
                 if url.path=="/api/match":
                     if q.get("rev")!=[str(s["rev"])]:
                         return self.reply(409,{"error":"当前场次已更新，请重新打开撮合回放"})
@@ -463,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (not order or q.get("scene")!=[s["room"]] or q.get("date")!=[order["day"]]
                             or q.get("owner")!=[s["accounts"][order["who"]]["name"]]):
                         return self.reply(404,{"error":"这笔委托已不在当前场次，请重新打开委托列表"})
-                    return self.reply(200,dict(order=order,reserve=m.reserved(order,s["mode"]=="lab"),
+                    return self.reply(200,dict(order=order,reserve=m.reserved(order,s["mode"]=="lab"),queue=m.queue_position(s,order),
                         trades=[r for r in s["trades"] if r["id"]==ident],
                         ledger=[r for r in s["ledger"] if r["id"]==ident]))
                 if url.path=="/api/records":

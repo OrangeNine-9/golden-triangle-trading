@@ -26,6 +26,76 @@ class TradingTests(unittest.TestCase):
         self.assertEqual(s["orders"][2]["status"], "部成部撤")
         self.assertEqual(m.holdings(s, 1)["sellable"], 9600)
 
+    def test_self_trade_check_stops_at_executable_quantity(self):
+        s=m.initial("lab","2026-12-02",900)
+        def place(who,side,price,n):
+            m.submit(s,dict(who=who,side=side,price=price,qty=n))
+        place(1,"S","9",200)
+        place(0,"B","9",200)
+        s["day"]="2026-12-03"
+        for account in s["accounts"]: account["today"]=0
+        place(1,"S","9.00",100)
+        place(0,"S","9.05",100)
+        before=copy.deepcopy(s)
+        with self.assertRaisesRegex(ValueError,"自己的挂单"):
+            place(0,"B","9.05",200)
+        self.assertEqual(s,before)
+        place(0,"B","9.05",100)
+        self.assertEqual(s["public"][-1][1:],[900,100,"3/5"])
+        self.assertEqual(list(m.active_orders(s))[0]["left"],100)
+
+    def test_public_level_cannot_be_spent_twice(self):
+        s=m.initial("sim","2026-12-02",900)
+        s["accounts"] += [m.account("stock",0,1000,900),m.account("cash",10000000,0,900)]
+        s["t"]=m.CONT
+        m.submit(s,dict(who=1,side="S",price="9.01",qty=100))
+        m.consume_frame(s,[m.CONT+35,"flow",[["B",899,300],["S",901,300]],"B",200])
+        ask=next(r for r in s["book"].values() if r["side"]=="S")
+        self.assertEqual((ask["n"],ask["avail"]),(100,100))
+        ask["avail"]=200  # A quote saved by an older version.
+        public=copy.deepcopy(s["public"])
+        for who in [0,2]:
+            m.submit(s,dict(who=who,side="B",price="9.01",qty=100))
+        self.assertEqual([s["accounts"][i]["shares"] for i in (0,2)],[100,0])
+        self.assertEqual(s["orders"][-1]["left"],100)
+        self.assertEqual(s["public"],public)
+
+    def test_reconciliation_detects_wrong_fifo_even_if_trade_reports_agree(self):
+        from src import reconcile
+        s=m.initial("lab","2026-12-02",900)
+        for who,side in [(1,"S"),(1,"S"),(0,"B")]:
+            m.submit(s,dict(who=who,side=side,price="9",qty=100))
+        self.assertTrue(all(c["errors"]==0 for c in reconcile.report(s)["checks"]))
+        # Same price and quantity, but change all three reports to point to the later seller.
+        s["public"][0][3]="2/3"
+        s["trades"][0]["id"]=2
+        s["trades"][1]["peer"]="2"
+        checks=reconcile.report(s)["checks"]
+        self.assertEqual(checks[2]["first"],"当日第 1 笔")
+        self.assertTrue(all(c["errors"]>0 for c in checks))
+        s["accounts"][0]["cash"]+=1
+        self.assertGreater(reconcile.execution_checks(s)[1]["errors"],0)
+
+    def test_history_check_uses_only_source_rows_available_at_clock(self):
+        from src import reconcile
+        raw=run.sample_ordered()
+        s=m.initial("history",replay.SAMPLE,499)
+        first=raw[0]
+        s["t"]=replay.clock(first[0])
+        due=[r for r in raw if replay.clock(r[0])<=s["t"]]
+        s["public"]=[[replay.clock(r[0]),r[1],r[2],str(r[6])] for r in due]
+        check=reconcile.report(s,raw=raw)["checks"][-1]
+        self.assertEqual((check["count"],check["errors"]),(len(due),0))
+        wrong_amount=[list(raw[0]),*raw[1:]]
+        wrong_amount[0][3]+=1
+        self.assertEqual(reconcile.report(s,raw=wrong_amount)["checks"][-1]["errors"],1)
+        s["public"].pop()
+        self.assertEqual(reconcile.report(s,raw=raw)["checks"][-1]["errors"],1)
+        bar=run.historical()[0][-1]
+        s=m.initial("history",bar["date"],bar["prev"])
+        check=reconcile.report(s,bar=bar)["checks"][-1]
+        self.assertEqual((check["status"],check["count"]),("待收盘",0))
+
     def test_seeded_accounts_and_rollover(self):
         def run_round(seed):
             with closing(sqlite3.connect(":memory:")) as db:
