@@ -13,8 +13,9 @@
 @media(max-width:650px){.shell{width:calc(100% - 28px)}.mast .shell{height:53px}.brand{font-size:15px}.books button{padding:3px 7px}.hero{display:block;padding:24px 0 18px}.symbol{font-size:11px}h1{font-size:41px;margin:9px 0}.intro p{font-size:13px}.figure{margin-top:19px;padding:9px 10px 6px}.figure canvas{height:115px}.chart-top b{font-size:12px}.chart-bottom{font-size:10px}.cards{grid-template-columns:1fr;gap:9px}.card{padding:14px 16px;min-height:0}.card-head{font-size:11px}.cue{position:absolute;right:15px;top:15px}.card h3{font-size:23px;margin:4px 0}.card .detail{margin-top:8px;padding-top:5px}.section-head{padding-top:12px;margin-bottom:10px}.section-head h2{font-size:16px}.foot{margin:15px 0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.card:hover{transform:none}}
 .card-art{position:absolute;right:20px;top:43px;width:100px;height:40px;opacity:.46;pointer-events:none;transition:opacity .2s}.card:hover .card-art{opacity:.85}.card h3,.card p{position:relative}.hero:before{content:"";position:absolute;inset:0 0 auto 0;height:92%;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0 62px,#70bedb0a 62px 63px);mask-image:linear-gradient(115deg,transparent 3%,#000 56%,transparent 85%);z-index:-1}.hero{isolation:isolate}@media(max-width:900px){.card-art{width:70px;right:12px}}@media(max-width:650px){.card-art{right:53px;top:12px;height:32px}}
+#pointerTrail{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}#pointerTrail[hidden]{display:none}
 </style></head>
-<body><header class="mast"><div class="shell"><div class="brand"><i class="mark" aria-hidden="true"></i>金三角交易系统</div><div class="books" aria-label="选择账本"><button data-book="main" aria-pressed="true">正式账本</button><button data-book="test" aria-pressed="false">测试账本</button></div></div></header>
+<body><canvas id="pointerTrail" aria-hidden="true" hidden></canvas><header class="mast"><div class="shell"><div class="brand"><i class="mark" aria-hidden="true"></i>金三角交易系统</div><div class="books" aria-label="选择账本"><button data-book="main" aria-pressed="true">正式账本</button><button data-book="test" aria-pressed="false">测试账本</button></div></div></header>
 <main class="shell"><section class="hero"><div class="intro"><div class="symbol"><i></i>工商银行 · 601398.SH</div><h1>金三角交易系统</h1><p>从一张委托开始，观察买卖双方如何形成价格，再进入历史或模拟市场交易。</p></div>
 <figure class="figure"><div class="chart-top"><div><b>工商银行</b><small id="chartKind">历史周 K</small></div><div class="tabs" aria-label="历史行情跨度"><button data-years="1">近 1 年</button><button data-years="3" aria-pressed="true">近 3 年</button><button data-years="5">近 5 年</button></div></div><canvas id="coverChart" tabindex="0" aria-label="近年历史行情，使用方向键查看各期收盘价"></canvas><figcaption class="chart-bottom"><span id="chartRange">正在读取近年行情…</span><b id="readout"></b></figcaption></figure></section>
 <section aria-labelledby="rooms"><div class="section-head"><h2 id="rooms">选择交易系统</h2><span id="bookHint">正式账本</span></div><div class="cards">
@@ -23,6 +24,37 @@
 <a class="card" data-mode="sim" href="/?mode=sim"><canvas class="card-art" aria-hidden="true"></canvas><div class="card-head">模拟市场推演<span class="cue">↗</span></div><h3>未来行情</h3><p>选择行情风格，在给定走势下交易并跨日管理持仓。</p><div class="detail">可选行情风格 · T+1 交收</div></a>
 </div></section><div class="foot">交易记录保存在本机，正式账本与测试账本独立。</div></main>
 <script type="module">
+const trail=document.querySelector("#pointerTrail"),motion=matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+let path=[],frame=0,ratio=1;const life=190;
+function clearTrail(){
+ cancelAnimationFrame(frame);frame=0;path=[];
+ if(!trail.hidden)trail.getContext("2d").clearRect(0,0,trail.width,trail.height)
+}
+function fitTrail(){
+ clearTrail();trail.hidden=!motion.matches;if(trail.hidden)return;
+ ratio=Math.min(devicePixelRatio||1,2);trail.width=Math.round(innerWidth*ratio);trail.height=Math.round(innerHeight*ratio)
+}
+function paintTrail(now){
+ frame=0;const g=trail.getContext("2d");g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,innerWidth,innerHeight);
+ path=path.filter(p=>now-p.t<life);if(!path.length)return;
+ g.lineCap="round";g.lineJoin="round";
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],fade=Math.max(0,1-(now-a.t)/life)*(i/path.length);
+  g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.strokeStyle="rgba(77,202,238,"+(fade*.18)+")";g.lineWidth=2+fade*5;g.stroke();
+  g.strokeStyle="rgba(157,231,250,"+(fade*.78)+")";g.lineWidth=.5+fade*1.8;g.stroke()
+ }
+ frame=requestAnimationFrame(paintTrail)
+}
+window.addEventListener("pointermove",e=>{
+ if(trail.hidden||e.pointerType!=="mouse"||!e.isPrimary)return;
+ const now=performance.now(),last=path.at(-1);
+ if(last&&(now-last.t>life||Math.hypot(e.clientX-last.x,e.clientY-last.y)>185))path=[];
+ path.push({x:e.clientX,y:e.clientY,t:now});if(path.length>22)path.shift();
+ if(!frame)frame=requestAnimationFrame(paintTrail)
+},{passive:true});
+window.addEventListener("pointerout",e=>{if(!e.relatedTarget)clearTrail()});window.addEventListener("blur",clearTrail);window.addEventListener("pagehide",clearTrail);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTrail()});
+motion.addEventListener("change",fitTrail);window.addEventListener("resize",fitTrail);fitTrail();
 // The three schematics describe mechanisms; only the large chart displays instrument prices.
 for(const [i,art] of [...document.querySelectorAll(".card-art")].entries()){
  const g=art.getContext("2d");art.width=232;art.height=92;g.scale(2,2);
