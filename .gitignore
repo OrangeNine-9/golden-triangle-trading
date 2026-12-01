@@ -1,4 +1,7 @@
 /data/
+/.build/
+/dist/
+/GoldenTriangle.spec
 __pycache__/
 *.py[cod]
 .venv/

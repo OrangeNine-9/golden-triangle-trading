@@ -17,6 +17,9 @@ def execution_checks(s):
     accounts=[dict(cash=a["initial"],shares=0,cost=0,realized=0,today=0) for a in s["accounts"]]
     if s["mode"]=="lab":
         accounts[1].update(cash=0,shares=10000,cost=s["accounts"][1]["initial"])
+    for initial,a in zip(accounts,s["accounts"]):
+        if "initialCash" in a: initial.update(cash=a["initialCash"],shares=a["initialShares"],cost=a["initialCost"])
+    running=[a["cash"] for a in accounts]
     orders={o["id"]:o for o in s["orders"]}
     bad_orders=set()
     reserved_cash=Counter()
@@ -65,7 +68,6 @@ def execution_checks(s):
     journal=Counter((r["who"],r["id"],r["day"],r["t"],r["amount"]) for r in s["ledger"]
                     if r["kind"] in ("买入成交","卖出成交"))
     bad_accounts={x[0] for x in (journal-expected_cash)} | {x[0] for x in (expected_cash-journal)}
-    running=[0 if s["mode"]=="lab" and i==1 else a["initial"] for i,a in enumerate(s["accounts"])]
     for row in s["ledger"]:
         i=row["who"]
         running[i]+=row["amount"]

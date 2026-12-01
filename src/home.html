@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#071827"><title>金三角交易系统 · 交易大厅</title>
+<style>
+:root{color-scheme:dark;font:15px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;--ink:#f1f6fc;--secondary:#a0b7cb;--line:#294052;--cyan:#76d5e9;--mat:#0a1c2b;font-variant-numeric:tabular-nums}*{box-sizing:border-box}body{margin:0;min-height:100vh;color:var(--ink);background:radial-gradient(ellipse at 78% 16%,#123953 0,transparent 52%),linear-gradient(127deg,#071420,#0b2132 72%,#071b29)}button,a{font:inherit}button{cursor:pointer}a{color:inherit;text-decoration:none}button:focus-visible,a:focus-visible,canvas:focus-visible{outline:2px solid #96e6f2;outline-offset:4px}
+.shell{width:min(1392px,92%);margin:auto}.mast{border-bottom:1px solid #7793a62d;background:#081725c9}.mast .shell{height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px}.brand{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:650;letter-spacing:.05em}.mark{width:27px;height:26px;display:inline-block;clip-path:polygon(50% 0,100% 100%,0 100%);background:linear-gradient(116deg,#6ad1e9 43%,transparent 43% 52%,#c0e2f2 52%)}.books,.tabs{display:inline-flex;gap:2px;padding:3px;border:1px solid #375163;border-radius:6px;background:#091a27}.books button,.tabs button{background:none;color:#abc0d1;border:0;border-radius:3px;padding:4px 12px;font-size:12px}.books button[aria-pressed=true],.tabs button[aria-pressed=true]{color:#e9f7ff;background:#254358}
+.hero{position:relative;padding:clamp(28px,5vh,68px) 0 clamp(28px,5vh,64px);display:grid;grid-template-columns:.81fr 1.19fr;align-items:center;gap:clamp(24px,6vw,95px)}
+.symbol{display:flex;align-items:center;gap:10px;color:#99ccdf;font-size:13px;letter-spacing:.12em}.symbol i{width:25px;border-top:2px solid #62c1db}h1{font-size:clamp(43px,4.85vw,80px);line-height:1.07;letter-spacing:-.035em;margin:20px 0 18px;font-weight:720}.intro p{margin:0;color:#b8cbd9;line-height:1.85;font-size:clamp(14px,1.12vw,18px);max-width:29em}
+.figure{margin:0;position:relative;padding:15px 18px 9px;border-block:1px solid #315063;background:linear-gradient(115deg,#10304688,#0b2334ad);min-width:0}.chart-top,.chart-bottom,.section-head,.card-head{display:flex;align-items:center;justify-content:space-between;gap:9px}.chart-top b{font-size:15px}.chart-top small{color:#9db5c8;margin-left:7px}.tabs button{padding:2px 7px}.figure canvas{display:block;width:100%;height:clamp(155px,20vh,235px);touch-action:pan-y}.chart-bottom{font-size:11px;color:#a1bbc9;border-top:1px solid #213e52;padding-top:6px}.chart-bottom b{font-weight:550;color:#e7eff5}
+.section-head{border-top:1px solid #4761738c;padding-top:19px;margin-bottom:15px}.section-head h2{font-size:20px;margin:0;letter-spacing:.025em}.section-head span{font-size:12px;color:var(--secondary)}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.card{--tone:#75d4e8;--edge:#2d586c;position:relative;overflow:hidden;min-height:205px;border-radius:9px;border:1px solid var(--edge);background:linear-gradient(125deg,#153549,#102738 76%);display:flex;flex-direction:column;padding:20px 24px;transition:transform .2s,border-color .2s,background .2s}.card:nth-child(2){--tone:#9fbefa;--edge:#36516a;background:linear-gradient(125deg,#1c344a,#112637)}.card:nth-child(3){--tone:#89d6c1;--edge:#305451;background:linear-gradient(125deg,#15373b,#112c35)}
+.card:hover,.card:focus-visible{transform:translateY(-4px);border-color:var(--tone)}.card-head{color:var(--tone);font-size:12px;font-weight:600;letter-spacing:.08em}.cue{width:29px;height:29px;display:grid;place-items:center;border:1px solid var(--edge);border-radius:50%;font:18px/1 "Segoe UI",sans-serif;transition:background .2s}.card:hover .cue{background:#ffffff12}.card h3{font-size:clamp(24px,2vw,34px);line-height:1.15;letter-spacing:.025em;margin:20px 0 9px}.card p{font-size:14px;color:#c3d3dd;margin:0;max-width:34em}.card .detail{font-size:12px;color:var(--tone);border-top:1px solid #849dac35;margin-top:18px;padding-top:10px}.foot{margin:22px 0 12px;color:#8da8ba;font-size:12px}
+@media(min-width:1600px){.card{min-height:235px}}@media(max-width:900px){.shell{width:94%}.hero{gap:20px;grid-template-columns:.8fr 1.2fr}.card{padding:15px}.chart-top small{display:none}.chart-bottom{flex-wrap:wrap}.card p{font-size:13px}}
+@media(max-width:650px){.shell{width:calc(100% - 28px)}.mast .shell{height:53px}.brand{font-size:15px}.books button{padding:3px 7px}.hero{display:block;padding:24px 0 18px}.symbol{font-size:11px}h1{font-size:41px;margin:9px 0}.intro p{font-size:13px}.figure{margin-top:19px;padding:9px 10px 6px}.figure canvas{height:115px}.chart-top b{font-size:12px}.chart-bottom{font-size:10px}.cards{grid-template-columns:1fr;gap:9px}.card{padding:14px 16px;min-height:0}.card-head{font-size:11px}.cue{position:absolute;right:15px;top:15px}.card h3{font-size:23px;margin:4px 0}.card .detail{margin-top:8px;padding-top:5px}.section-head{padding-top:12px;margin-bottom:10px}.section-head h2{font-size:16px}.foot{margin:15px 0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.card:hover{transform:none}}
+.card-art{position:absolute;right:20px;top:43px;width:100px;height:40px;opacity:.46;pointer-events:none;transition:opacity .2s}.card:hover .card-art{opacity:.85}.card h3,.card p{position:relative}.hero:before{content:"";position:absolute;inset:0 0 auto 0;height:92%;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0 62px,#70bedb0a 62px 63px);mask-image:linear-gradient(115deg,transparent 3%,#000 56%,transparent 85%);z-index:-1}.hero{isolation:isolate}@media(max-width:900px){.card-art{width:70px;right:12px}}@media(max-width:650px){.card-art{right:53px;top:12px;height:32px}}
+</style></head>
+<body><header class="mast"><div class="shell"><div class="brand"><i class="mark" aria-hidden="true"></i>金三角交易系统</div><div class="books" aria-label="选择账本"><button data-book="main" aria-pressed="true">正式账本</button><button data-book="test" aria-pressed="false">测试账本</button></div></div></header>
+<main class="shell"><section class="hero"><div class="intro"><div class="symbol"><i></i>工商银行 · 601398.SH</div><h1>金三角交易系统</h1><p>从一张委托开始，观察买卖双方如何形成价格，再进入历史或模拟市场交易。</p></div>
+<figure class="figure"><div class="chart-top"><div><b>工商银行</b><small>历史日线</small></div><div class="tabs" aria-label="历史日线跨度"><button data-days="20">20 日</button><button data-days="60" aria-pressed="true">60 日</button><button data-days="120">120 日</button></div></div><canvas id="coverChart" tabindex="0" aria-label="历史日线，使用方向键查看各交易日"></canvas><figcaption class="chart-bottom"><span id="chartRange">正在读取历史日线…</span><b id="readout"></b></figcaption></figure></section>
+<section aria-labelledby="rooms"><div class="section-head"><h2 id="rooms">选择交易系统</h2><span id="bookHint">正式账本</span></div><div class="cards">
+<a class="card" data-mode="lab" href="/?mode=lab"><canvas class="card-art" aria-hidden="true"></canvas><div class="card-head">连续双向竞价<span class="cue">↗</span></div><h3>双账户交易</h3><p>自选两户资金与持仓，挂出多档报价，观察大单如何逐档成交。</p><div class="detail">手动报价 · 种子随机演示</div></a>
+<a class="card" data-mode="history" href="/?mode=history"><canvas class="card-art" aria-hidden="true"></canvas><div class="card-head">历史行情回放<span class="cue">↗</span></div><h3>历史交易</h3><p>选择工行历史交易日，沿市场时钟下单，逐笔核对成交。</p><div class="detail">真实逐笔样本 · 日线约束回放</div></a>
+<a class="card" data-mode="sim" href="/?mode=sim"><canvas class="card-art" aria-hidden="true"></canvas><div class="card-head">模拟市场推演<span class="cue">↗</span></div><h3>未来行情</h3><p>选择行情风格，在给定走势下交易并跨日管理持仓。</p><div class="detail">可选行情风格 · T+1 交收</div></a>
+</div></section><div class="foot">交易记录保存在本机，正式账本与测试账本独立。</div></main>
+<script type="module">
+// The three schematics describe mechanisms; only the large chart displays instrument prices.
+for(const [i,art] of [...document.querySelectorAll(".card-art")].entries()){
+ const g=art.getContext("2d");art.width=232;art.height=92;g.scale(2,2);
+ const stroke=(path,color)=>{g.strokeStyle=color;g.lineWidth=1.25;g.stroke(new Path2D(path))};
+ if(i===0){for(let n=0;n<5;n++){const a=[15,28,23,38,46][n],b=[43,32,37,21,12][n];g.fillStyle="#72b4cf";g.fillRect(54-a,4+n*8,a,3);g.fillStyle="#5c99a4";g.fillRect(61,4+n*8,b,3)}}
+ if(i===1){[25,29,20,15,20,13,10,6].forEach((v,n)=>{const x=12+n*13;g.fillStyle=n%3?"#87acca":"#63a29f";g.fillRect(x+2,v-5,1,18);g.fillRect(x,v,5,7)})}
+ if(i===2){stroke("M3 38 L15 32 L27 35 L38 27 L54 26", "#89c4ca");for(const [p,c] of [["M54 26 L66 19 L78 20 L91 11 L111 4","#92d3bc"],["M54 26 L68 25 L79 29 L95 24 L111 25","#72a4bd"],["M54 26 L68 31 L80 29 L95 38 L111 41","#748d9f"]])stroke(p,c)}
+}
+const $=s=>document.querySelector(s),canvas=$("#coverChart"),buttons=[...document.querySelectorAll("[data-days]")];
+let bars=[],count=60,index=null;
+function chooseBook(book){
+ document.querySelectorAll("[data-book]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.book===book)));
+ document.querySelectorAll("[data-mode]").forEach(a=>a.href="/?workspace="+book+"&mode="+a.dataset.mode);
+ $("#bookHint").textContent=book==="test"?"当前使用测试账本":"当前使用正式账本";
+ const url=new URL(location.href);url.searchParams.set("workspace",book);history.replaceState(null,"",url)
+}
+document.querySelectorAll("[data-book]").forEach(b=>b.onclick=()=>chooseBook(b.dataset.book));
+chooseBook(new URL(location.href).searchParams.get("workspace")==="test"?"test":"main");
+function draw(){
+ const rows=bars.slice(-count);if(!rows.length)return;
+ const rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height,ratio=devicePixelRatio||1;
+ if(!w||!h)return;
+ if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)}
+ const g=canvas.getContext("2d");g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,w,h);
+ const lo=Math.min(...rows.map(b=>b.low))-2,hi=Math.max(...rows.map(b=>b.high))+2,left=4,end=w-36,dx=(end-left)/rows.length;
+ const y=v=>6+(hi-v)/(hi-lo)*(h-27),x=i=>left+(i+.5)*dx;
+ g.font="10px Segoe UI";for(let j=0;j<4;j++){const price=hi-(hi-lo)*j/3,yy=y(price);g.strokeStyle="#29475a";g.beginPath();g.moveTo(left,yy);g.lineTo(end,yy);g.stroke();g.fillStyle="#9ab0bd";g.fillText((price/100).toFixed(2),end+5,yy+3)}
+ const maxV=Math.max(...rows.map(r=>r.vol),1);
+ rows.forEach((b,i)=>{const cx=x(i),wide=Math.max(1,dx*.56);g.fillStyle=g.strokeStyle=b.close>=b.open?"#e3a39b":"#67c0ab";g.beginPath();g.moveTo(cx,y(b.high));g.lineTo(cx,y(b.low));g.stroke();g.fillRect(cx-wide/2,Math.min(y(b.open),y(b.close)),wide,Math.max(1,Math.abs(y(b.open)-y(b.close))));g.globalAlpha=.39;const vol=12*b.vol/maxV;g.fillRect(cx-wide/2,h-vol,wide,vol);g.globalAlpha=1});
+ const i=index===null?rows.length-1:Math.min(rows.length-1,Math.max(0,index)),b=rows[i];if(index!==null){g.strokeStyle="#b6deec";g.setLineDash([3,3]);g.beginPath();g.moveTo(x(i),3);g.lineTo(x(i),h);g.stroke();g.setLineDash([])}
+ $("#chartRange").textContent=rows[0].date+" — "+rows.at(-1).date;
+ $("#readout").textContent=b.date+"　收盘 "+(b.close/100).toFixed(2)+" 元";
+}
+for(const b of buttons){b.setAttribute("aria-pressed",String(+b.dataset.days===count));b.onclick=()=>{count=+b.dataset.days;index=null;buttons.forEach(t=>t.setAttribute("aria-pressed",String(t===b)));draw()}}
+canvas.onpointermove=e=>{index=Math.floor((e.clientX-canvas.getBoundingClientRect().left-4)/(canvas.clientWidth-40)*Math.min(count,bars.length));draw()};
+canvas.onpointerleave=canvas.onblur=()=>{index=null;draw()};
+canvas.onkeydown=e=>{if(!["ArrowLeft","ArrowRight","Escape"].includes(e.key)||!bars.length)return;e.preventDefault();const last=Math.min(count,bars.length)-1;index=e.key==="Escape"?null:Math.min(last,Math.max(0,(index??last)+(e.key==="ArrowLeft"?-1:1)));draw()};
+new ResizeObserver(draw).observe(canvas);
+try{const response=await fetch("/api/overview");if(!response.ok)throw Error();bars=await response.json();draw()}catch{$("#chartRange").textContent="历史日线暂时无法读取"}
+</script></body></html>

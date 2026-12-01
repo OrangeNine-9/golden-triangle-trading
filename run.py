@@ -255,6 +255,8 @@ def state_view(s):
     active=list(m.active_orders(s))
     v["working"]=[dict(o, reserve=m.reserved(o,lab)) for o in reversed(active)]
     v["levels"]=active if lab else [dict(r,avail=min(r["avail"],r["n"])) for r in s["book"].values()]
+    if lab:
+        v["latestSweep"]=next((o for o in reversed(s["orders"]) if o["day"]==s["day"] and o.get("sweep")),None)
     v["summary"]=m.bar(s)
     cutoff = s["day"] if s["mode"]=="history" else s.get("anchorDay",BASE)
     basis = next((v for v in reversed(valuations()) if v[0]<=cutoff), None)
@@ -320,7 +322,9 @@ def random_order(s, rng, active):
             if any(o["who"] == who and m.crosses(side, price, o["p"]) for o in book):
                 continue
             shares = balance["free"] // price if side == m.BUY else balance["sellable"]
-            lots = min(8, shares // 100)
+            # Classic seed exercises keep their original scale; custom wallets quote in proportion to capital.
+            cap=min(10000,max(1,balance["initial"]//1200000)) if "initialCash" in balance else 8
+            lots = min(cap, shares // 100)
             if lots:
                 choices.append(dict(who=who, side=side, price=str(Decimal(price) / 100),
                                     qty=rng.randint(1, lots) * 100))
@@ -403,7 +407,10 @@ def switch_history(db, s, body):
     s.clear(); s.update(new,rev=rev)
 
 
-def start_demo(db,s,seed):
+def start_demo(db,s,seed,configs=None):
+    if configs is not None:
+        if not isinstance(configs,list) or len(configs)!=2: raise ValueError("请配置两个演示账户的初始资产")
+        configs=[accounts.opening_assets(c,m.ANCHOR) for c in configs]
     if type(seed)!=int or not 0<=seed<=2147483647:
         raise ValueError("请输入 0 至 2147483647 的整数种子")
     round_no=s.get("demo",{}).get("round",0)+1
@@ -411,13 +418,15 @@ def start_demo(db,s,seed):
         if wallet.get("systemOwned"):
             db.execute("delete from account_name where name=?",(wallet["name"].casefold(),))
     while True:
-        names=[f"系统{round_no:06d}·资金户",f"系统{round_no:06d}·持股户"]
+        roles=("A 户","B 户") if configs else ("资金户","持股户")
+        names=[f"系统{round_no:06d}·{role}" for role in roles]
         if not db.execute("select 1 from account_name where name in (?,?)",names).fetchone(): break
         round_no+=1
     db.execute("delete from day where mode='auto' or mode glob 'auto-[0-9a-f]*'")
     rev=s["rev"];s.clear();s.update(m.initial("lab",m.next_date(BASE),m.ANCHOR))
     s.update(room="auto",rev=rev,demo={"seed":seed,"round":round_no,"index":0,"log":[]})
-    for wallet,name in zip(s["accounts"],names):
+    for i,(wallet,name) in enumerate(zip(s["accounts"],names)):
+        if configs: wallet.update(configs[i])
         accounts.named(wallet,accounts.reserve_name(db,name),s["day"])
         wallet["systemOwned"]=True
     start_day(db,s,"随机")
@@ -441,6 +450,20 @@ def close_accounts(db,s,body):
     start_day(db,s,"随机")
 
 
+def ladder_orders(s,body):
+    if s.get("room")!="lab": raise ValueError("阶梯报价仅用于双账户手动交易")
+    count,step=body.get("levels"),body.get("stepTicks")
+    if type(count)!=int or not 2<=count<=10 or type(step)!=int or not 1<=step<=100:
+        raise ValueError("选择 2 至 10 档，档距为 1 至 100 分")
+    try: first=Decimal(str(body.get("price")))
+    except ArithmeticError: raise ValueError("起始价无效") from None
+    if not first.is_finite() or not Decimal(".01")<=first<=1000000 or first*100!=int(first*100):
+        raise ValueError("起始价须为正数并精确到分")
+    side=body.get("side")
+    delta=Decimal(step if side=="S" else -step)/100
+    return [dict(who=body.get("who"),side=side,qty=body.get("qty"),price=str(first+i*delta)) for i in range(count)]
+
+
 def act(db,s,body):
     command=body.get("action")
     lab=s["mode"]=="lab"
@@ -458,10 +481,10 @@ def act(db,s,body):
     if command=="auto_step" and s.get("room")=="auto":
         auto_step(db,s)
     elif command=="auto_seed" and s.get("room")=="auto":
-        start_demo(db,s,body.get("seed"))
-    elif command=="submit":
-        batch=body.get("orders")
-        if not isinstance(batch,list) or not 1<=len(batch)<=2 or (len(batch)>1 and not lab):
+        start_demo(db,s,body.get("seed"),body.get("endowments"))
+    elif command in ("submit","ladder"):
+        batch=ladder_orders(s,body) if command=="ladder" else body.get("orders")
+        if not isinstance(batch,list) or not 1<=len(batch)<=(10 if command=="ladder" else 2) or (len(batch)>1 and not lab):
             raise ValueError("委托数量不正确")
         if lab and s["room"]=="lab":
             s["t"]=min(s["t"]+60,m.CALL-1)
@@ -515,10 +538,14 @@ class Handler(BaseHTTPRequestHandler):
         mode=q.get("mode",["lab"])[0]
         if mode not in ("sim","lab","history","auto"): return self.reply(400,{"error":"模式无效"})
         try:
+            if url.path=="/favicon.ico":
+                return self.reply(200,(ROOT/"resources"/"app.ico").read_bytes(),"image/x-icon")
             if url.path in ("/","/app.js","/style.css"):
-                name,typ={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/style.css":("style.css","text/css")}[url.path]
+                name,typ={"/":("index.html" if q.get("mode") else "home.html","text/html"),"/app.js":("app.js","text/javascript"),"/style.css":("style.css","text/css")}[url.path]
                 return self.reply(200,(ROOT/"src"/name).read_bytes(),typ+"; charset=utf-8")
 
+            if url.path=="/api/overview":
+                return self.reply(200,[b for b in historical()[0] if b["date"]<replay.SAMPLE][-120:])
             if url.path=="/api/sample":
                 if mode=="history": return self.reply(200,{"rows":[],"audit":{}})
                 bars,ticks,audit=historical(); offset=max(0,int(q.get("offset",[0])[0]))
@@ -598,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
             b=json.loads(self.rfile.read(length))
             mode=b["mode"]
             if mode not in ("lab","auto","history","sim"): raise ValueError("模式无效")
-            if preview and b.get("action")!="submit": raise ValueError("试算仅接受委托")
+            if preview and b.get("action") not in ("submit","ladder"): raise ValueError("试算仅接受委托")
             path=database(b.get("workspace","main"))
             with closing(sqlite3.connect(path,timeout=12)) as db, db:
                 if not preview: db.execute("begin immediate")
@@ -631,7 +658,9 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--port",type=int,default=8765)
     args=parser.parse_args()
-    if not WORKBOOK.exists(): sys.exit("请先运行 python src/prepare_history.py 生成工行历史底表")
+    if not WORKBOOK.exists():
+        from src.distribution import ensure_workbook
+        ensure_workbook(WORKBOOK)
     initialize()
     print(f"金三角交易系统  http://127.0.0.1:{args.port}",flush=True)
     ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()

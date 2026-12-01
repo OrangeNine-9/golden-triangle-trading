@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="金三角交易系统" Language="2052" Codepage="936" Version="$(var.ReleaseVersion)" Manufacturer="Golden Triangle" UpgradeCode="{C8FDB122-D528-4431-8C1D-BB9F3A1AB6CF}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" SummaryCodepage="936"/>
+    <MajorUpgrade DowngradeErrorMessage="已安装较新版本。"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="TradingIcon" SourceFile="resources/app.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="TradingIcon"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder"><Directory Id="Apps" Name="Programs"><Directory Id="INSTALLFOLDER" Name="GoldenTriangleTrader">
+        <Component Id="Terminal" Guid="{6AEAC01F-BB35-43FB-A8D4-A576BBF67ACF}" Win64="yes">
+          <File Id="TerminalExe" Source="dist/GoldenTriangle.exe" KeyPath="yes"/>
+        </Component>
+      </Directory></Directory></Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Menu" Guid="{DB5BBBBD-5627-4825-B188-557BA8DE2E3A}" Win64="yes">
+          <Shortcut Id="StartTerminal" Name="金三角交易系统" Target="[#TerminalExe]" WorkingDirectory="INSTALLFOLDER" Icon="TradingIcon"/>
+          <RegistryValue Root="HKCU" Key="Software\GoldenTriangleTrader" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="金三角交易系统" Level="1"><ComponentRef Id="Terminal"/><ComponentRef Id="Menu"/></Feature>
+  </Product>
+</Wix>

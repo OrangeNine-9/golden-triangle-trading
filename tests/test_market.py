@@ -333,6 +333,65 @@ class TradingTests(unittest.TestCase):
                     server.shutdown()
                     worker.join()
 
+    def test_basic_custom_wallets_sweep_depth_in_both_directions(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(run,"DB",Path(tmp)/"db"):
+            run.initialize()
+            with closing(sqlite3.connect(run.DB)) as db, db:
+                for side in ("B","S"):
+                    s=m.initial("lab","2026-12-01",900)
+                    s["room"]="lab"
+                    run.act(db,s,dict(action="account",names=["客户"+side,"对手"+side],
+                        endowments=[{"cash":"1000000.50","shares":5000},{"cash":"500000","shares":7000}]))
+                    for i,wallet in enumerate(s["accounts"]):
+                        self.assertEqual(m.holdings(s,i)["profit"],0)
+                        self.assertEqual(m.holdings(s,i)["sellable"],wallet["initialShares"])
+                    opposite="S" if side=="B" else "B"
+                    run.act(db,s,dict(action="ladder",who=1,side=opposite,price="9.00",qty=500,levels=3,stepTicks=1))
+                    self.assertFalse(s["public"])
+                    self.assertEqual(len(list(m.active_orders(s))),3)
+                    def take(quantity):
+                        model=copy.deepcopy(s)
+                        run.act(db,model,dict(action="submit",orders=[dict(who=0,side=side,price="9.05" if side=="B" else "8.95",qty=quantity)]))
+                        return model
+                    small=take(100);big=take(1200)
+                    self.assertEqual(small["last"],900)
+                    self.assertEqual(big["last"],902 if side=="B" else 898)
+                    step=1 if side=="B" else -1
+                    sweep=big["orders"][-1]["sweep"]
+                    self.assertEqual(sweep["levels"],[(900,500),(900+step,500),(900+step*2,200)])
+                    self.assertEqual(sweep["before"],900)
+                    self.assertEqual(sum(r[2] for r in big["public"]),1200)
+                    self.assertEqual(sum(a["cash"] for a in big["accounts"]),150000050)
+                    self.assertEqual(sum(a["shares"] for a in big["accounts"]),12000)
+                    self.assertTrue(all(c["errors"]==0 for c in run.reconcile.report(big)["checks"]))
+                future=m.initial("sim","2026-12-01",900);future["room"]="sim"
+                with self.assertRaises(ValueError):
+                    run.act(db,future,dict(action="account",name="无权自定义",endowments=[{"cash":0,"shares":50000}]))
+                with self.assertRaises(ValueError): run.act(db,future,dict(action="ladder",levels=3))
+                for bad in (dict(cash=0,shares=0),dict(cash="1.001",shares=1),dict(cash=-1,shares=1)):
+                    with self.assertRaises(ValueError): run.accounts.opening_assets(bad,900)
+                demo=run.unpack(db.execute("select state from session where mode='auto'").fetchone()[0])
+                run.act(db,demo,dict(action="auto_seed",seed=71,endowments=[dict(cash=0,shares=500000),dict(cash=50000000,shares=0)]))
+                for _ in range(55):run.act(db,demo,dict(action="auto_step"))
+                self.assertTrue(demo["trades"])
+                self.assertTrue(all(c["errors"]==0 for c in run.reconcile.report(demo)["checks"]))
+
+    def test_release_data_matches_source_and_cover_precedes_all_replays(self):
+        from openpyxl import load_workbook
+        from src.distribution import TEMPLATE
+        bars,ticks,_=run.historical()
+        with closing(load_workbook(TEMPLATE,read_only=True,data_only=True)) as book:
+            daily=list(book["历史日线"].values)[1:]
+            self.assertEqual([(r[0].date().isoformat(),round(r[2]*100),int(r[5])*100) for r in daily],
+                             [(b["date"],b["close"],b["vol"]) for b in bars[:len(daily)]])
+            self.assertEqual(book["逐笔成交样本"].max_row,1)
+        self.assertEqual(len(ticks),29633)
+        overview=[b for b in bars if b["date"]<replay.SAMPLE][-120:]
+        self.assertEqual((len(overview),overview[-1]["date"]),(120,"2020-08-12"))
+
     def test_news_releases_only_as_market_clock_advances(self):
         for mode,start in [("lab",m.CONT),("history",m.START),("sim",m.START)]:
             s=m.initial(mode,"2026-12-02",900)

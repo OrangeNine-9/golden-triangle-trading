@@ -210,6 +210,11 @@ def submit(s,data):
     if market:
         take_visible(s,o,"限价")
     else:
+        if matches:
+            levels={}
+            for other,qty in matches:
+                levels[other["p"]]=levels.get(other["p"],0)+qty
+            o["sweep"]=dict(before=s["last"] or s["prev"],levels=list(levels.items()))
         for other,q in matches:
             record_price(s,other["p"],q,f'{other["id"]}/{o["id"]}')
             fill(s,other,other["p"],q,o["id"])
