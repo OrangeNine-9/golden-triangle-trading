@@ -55,6 +55,24 @@ class TradingTests(unittest.TestCase):
         self.assertEqual(first[1][0]["p"], 898)
         self.assertTrue(all(t["fees"] == [0,0,0] for t in first[1]))
 
+    def test_visual_match_detail_and_point_in_time_average(self):
+        s=m.initial("lab","2026-12-02",900)
+        for side,owner,price,qty in [("S",1,"9.03",100),("S",1,"9.05",200),
+                                    ("B",0,"9.08",200),("B",0,"9.06",100)]:
+            m.submit(s,dict(who=owner,side=side,price=price,qty=qty))
+        first,second,last=[run.match_detail(s,i) for i in range(3)]
+        self.assertEqual((first["maker"]["id"],first["taker"]["id"],first["price"]),(1,3,903))
+        self.assertEqual((second["maker"]["before"],second["maker"]["after"]),(200,100))
+        self.assertEqual((second["taker"]["before"],second["taker"]["after"]),(100,0))
+        self.assertEqual((last["maker"]["before"],last["maker"]["after"]),(100,0))
+        self.assertEqual([p[3] for p in run.state_view(s)["points"]],[903,904,(903+905+905)/3])
+        with self.assertRaises(ValueError): run.match_detail(s,3)
+
+        s=m.initial("sim","2026-12-02",900)
+        s["public"]=[[34200,900,100,"1"],[34210,910,300,"2"],[34260,890,200,"3"]]
+        points=run.state_view(s)["points"]
+        self.assertEqual(points,[[34210,910,400,907.5],[34260,890,200,541000/600]])
+
     def test_fixed_close_price_fifo_and_fees(self):
         s=m.initial("sim","2026-12-02",900)
         s["accounts"].append(m.account("second",10000000,1000,900))

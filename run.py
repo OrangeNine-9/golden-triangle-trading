@@ -164,12 +164,18 @@ def state_view(s):
     cutoff = s["day"] if s["mode"]=="history" else s.get("anchorDay",BASE)
     basis = next((v for v in reversed(valuations()) if v[0]<=cutoff), None)
     v["valuation"] = dict(year=basis[1],eps=basis[2],shares=basis[3],ttm=basis[4],totalShares=(basis[6] if len(basis)>6 else 356406257089)) if basis else {}
-    points={}
-    for t,p,n,_ in s["public"]:
-        minute=int(t)//60
-        if minute not in points: points[minute]=[t,p,n]
-        else: points[minute]=[t,p,points[minute][2]+n]
-    v["points"]=list(points.values()) if not lab else [x[:3] for x in s["public"][-500:]]
+    points=[]
+    volume=amount=0
+    first_visible=max(0,len(s["public"])-500) if lab else 0
+    for index,(t,p,n,_) in enumerate(s["public"]):
+        volume+=n
+        amount+=p*n
+        if index<first_visible: continue
+        bucket_volume=n
+        if not lab and points and int(points[-1][0])//60==int(t)//60:
+            bucket_volume+=points.pop()[2]
+        points.append([t,p,bucket_volume,amount/volume])
+    v["points"]=points
     v["public"]=s["public"][-80:]
     v["printCount"]=len(s["public"])
     v["source"]=("真实逐笔 · 模拟盘口" if s["day"]==replay.SAMPLE else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
@@ -180,6 +186,27 @@ def state_view(s):
         v["phase"]="已收盘"
     v["news"]=day_news(s)
     return v
+
+
+def match_detail(s,index):
+    """Explain one completed two-account match from its public print and original orders."""
+    prints=s["public"]
+    if s["mode"]!="lab" or not 0<=index<len(prints):
+        raise ValueError("没有这笔双账户成交")
+    t,price,qty,pair=prints[index]
+    maker_id,taker_id=map(int,pair.split("/"))
+    remaining={o["id"]:o["n"] for o in s["orders"] if o["id"] in (maker_id,taker_id)}
+    for i in range(index):
+        _,_,size,previous=prints[i]
+        for key in map(int,previous.split("/")):
+            if key in remaining: remaining[key]-=size
+    def leg(order):
+        return dict(id=order["id"],name=s["accounts"][order["who"]]["name"],side=order["side"],
+                    limit=order["p"],entered=order["t"],before=remaining[order["id"]],
+                    after=remaining[order["id"]]-qty)
+    legs={o["id"]:leg(o) for o in s["orders"] if o["id"] in remaining}
+    return dict(date=s["day"],index=index,total=len(prints),t=t,price=price,qty=qty,
+                maker=legs[maker_id],taker=legs[taker_id])
 
 
 def random_order(s, rng, active):
@@ -426,6 +453,10 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path=="/api/archive":
                     row=db.execute("select archive from day where mode=? and date=?",(s.get("room",mode),q.get("date",[""])[0])).fetchone()
                     if row and row[0]: return self.reply(200,unpack(row[0]))
+                if url.path=="/api/match":
+                    if q.get("rev")!=[str(s["rev"])]:
+                        return self.reply(409,{"error":"当前场次已更新，请重新打开撮合回放"})
+                    return self.reply(200,match_detail(s,int(q.get("index",["-1"])[0])))
                 if url.path=="/api/order":
                     ident=int(q.get("id",["0"])[0])
                     order=next((o for o in reversed(s["orders"]) if o["id"]==ident),None)
@@ -443,7 +474,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError) as exc: self.reply(400,{"error":str(exc)})
 
     def do_POST(self):
-        if self.path!="/api/action": return self.reply(404,{})
+        if self.path not in ("/api/action","/api/preview"): return self.reply(404,{})
+        preview=self.path=="/api/preview"
         if self.headers.get("Content-Type","").split(";")[0]!="application/json": return self.reply(415,{})
         try:
             length=int(self.headers.get("Content-Length",0))
@@ -451,10 +483,20 @@ class Handler(BaseHTTPRequestHandler):
             b=json.loads(self.rfile.read(length))
             mode=b["mode"]
             if mode not in ("lab","auto","history","sim"): raise ValueError("模式无效")
+            if preview and b.get("action")!="submit": raise ValueError("试算仅接受委托")
             with closing(sqlite3.connect(DB,timeout=8)) as db, db:
-                db.execute("begin immediate")
+                if not preview: db.execute("begin immediate")
                 s=unpack(db.execute("select state from session where mode=?",(mode,)).fetchone()[0])
                 if s["rev"]!=b.get("rev"): return self.reply(409,{"error":"市场已更新，请核对新盘口再提交"})
+                if preview:
+                    # act/submit only changes the unpacked snapshot; no clock, orders or cash are saved.
+                    old_orders,old_trades=len(s["orders"]),len(s["trades"])
+                    act(db,s,b)
+                    lab=s["mode"]=="lab"
+                    orders=[dict(o,reserve=m.reserved(o,lab)) for o in s["orders"][old_orders:]]
+                    owners={o["who"] for o in orders}
+                    owners.update(trade["who"] for trade in s["trades"][old_trades:])
+                    return self.reply(200,dict(orders=orders,accounts=[m.holdings(s,i) for i in sorted(owners)]))
                 act(db,s,b)
                 s["rev"]+=1
                 db.execute("update session set state=? where mode=?",(pack(s),mode))

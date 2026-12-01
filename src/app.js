@@ -11,6 +11,7 @@ const sign=n=>n>0?"red":n<0?"green":"";
 let mode="lab",s,bars=[],period="line",followFirstTrade=false,who=0,speed=30,playing=false,busy=false,playbackRequest=null,draggingSeek=false;
 let auto=false,autoDelay=1200,autoTimer=null;
 const savedPercent=Number(localStorage.getItem("chartPercent")),savedHeight=Number(localStorage.getItem("chartHeight"));
+let showAverage=localStorage.getItem("showAverage")!=="off";
 let chartScale=localStorage.getItem("chartScale")==="fixed"?"fixed":"auto";
 let chartPercent=savedPercent>=1&&savedPercent<=100?savedPercent:10;
 let chartHeight=savedHeight>=140&&savedHeight<=360?savedHeight:182;
@@ -143,17 +144,22 @@ async function pickHistory(){
 function setup(){
  draggingSeek=false;
  document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("on",b.dataset.mode===mode));
- $("dayTicks").hidden=mode!=="history";
+ $("dayTicks").hidden=mode!=="history";$("matchReplay").hidden=mode!=="lab";
  const lab=mode==="lab";$("clockPanel").hidden=lab;$("tradeTitle").textContent=lab?"双账户报价":"委托下单";$("feeLabel").textContent=lab?"零费率":"T+1";
  const last=((s.last||s.prev)/100).toFixed(2);
  function leg(side){return `<div class="leg"><h3 class="${side==="B"?"red":"green"}">${sideLabel(side)}委托</h3><select id="who${side}" aria-label="${sideLabel(side)}账户">${accountOptions(side==="B"?0:1)}</select><label>限价（元）<input id="p${side}" type="number" min="0.01" step=".01" value="${last}"></label><label>数量（股）<input id="n${side}" type="number" min="1" step="100" value="100"></label></div>`}
- $("form").innerHTML=lab?`<div class="dual">${leg("B")}${leg("S")}</div><div class="tradebottom"><button id="pair" class="primary">提交双边报价</button></div><details class="order-options"><summary>委托选项</summary><div class="inline"><button data-single="B">仅报买单</button><button data-single="S">仅报卖单</button><select id="first" aria-label="报单顺序"><option value="S">卖单先入簿</option><option value="B">买单先入簿</option></select></div></details>`:
- `<div class="inline"><label class="field grow">当前账户<select id="user">${accountOptions(who)}</select></label><button id="newAcct">开户</button></div><div class="dual"><label class="field">方向<select id="side"><option value="B">买入</option><option value="S">卖出</option></select></label><label class="field">类型<select id="kind"><option>限价</option>${mode==="sim"?"<option>收盘定价</option>":""}</select></label><label class="field">限价（元）<input id="pOne" type="number" step=".01" value="${last}"></label><label class="field">数量（股）<input id="nOne" type="number" step="100" value="100"></label></div><button id="submitOne" class="primary" style="width:100%;margin-top:8px">提交委托</button>`;
+ $("form").innerHTML=lab?`<div class="dual">${leg("B")}${leg("S")}</div><div class="tradebottom"><button id="pair" class="primary">提交双边报价</button><button type="button" id="preview">试算</button></div><details class="order-options"><summary>委托选项</summary><div class="inline"><button data-single="B">仅报买单</button><button data-single="S">仅报卖单</button><select id="first" aria-label="报单顺序"><option value="S">卖单先入簿</option><option value="B">买单先入簿</option></select></div></details>`:
+ `<div class="inline"><label class="field grow">当前账户<select id="user">${accountOptions(who)}</select></label><button id="newAcct">开户</button></div><div class="dual"><label class="field">方向<select id="side"><option value="B">买入</option><option value="S">卖出</option></select></label><label class="field">类型<select id="kind"><option>限价</option>${mode==="sim"?"<option>收盘定价</option>":""}</select></label><label class="field">限价（元）<input id="pOne" type="number" step=".01" value="${last}"></label><label class="field">数量（股）<input id="nOne" type="number" step="100" value="100"></label></div><div class="tradebottom"><button id="submitOne" class="primary">提交委托</button><button type="button" id="preview">试算</button></div>`;
  function order(side){return {side,who:Number($("who"+side).value),price:$("p"+side).value,qty:$("n"+side).value}}
  async function submit(orders){const count=s.trades.length;if(await action({action:"submit",orders})){
  const o=s.orders[0];notice(`委托 #${o.id} ${o.status} · 已成 ${o.n-o.left-o.canceled} 股 · 待成 ${o.left} 股${s.trades.length>count?" · 查看账户成交可核对价格":""}`)}}
- if(lab){$("pair").onclick=()=>{const first=$("first").value;submit([order(first),order(first==="B"?"S":"B")])};document.querySelectorAll("[data-single]").forEach(b=>b.onclick=()=>submit([order(b.dataset.single)]))}
- else{$("user").onchange=e=>{selectAccount(Number(e.target.value));render()};$("submitOne").onclick=()=>submit([{side:$("side").value,who,price:$("pOne").value,qty:$("nOne").value,kind:$("kind").value}]);
+ function ticket(){
+  if(!lab)return [{side:$("side").value,who,price:$("pOne").value,qty:$("nOne").value,kind:$("kind").value}];
+  const first=$("first").value;return [order(first),order(first==="B"?"S":"B")]
+ }
+ $("preview").onclick=()=>previewOrders(ticket());
+ if(lab){$("pair").onclick=()=>submit(ticket());document.querySelectorAll("[data-single]").forEach(b=>b.onclick=()=>submit([order(b.dataset.single)]))}
+ else{$("user").onchange=e=>{selectAccount(Number(e.target.value));render()};$("submitOne").onclick=()=>submit(ticket());
  $("newAcct").onclick=accountForm;}
  $("sessionAction").innerHTML=lab?'<button id="labNext">下一交易日 →</button>':"";
  if(lab){
@@ -191,6 +197,19 @@ function setup(){
   $("openGate").onclick=accountForm;
  }
 }
+async function previewOrders(orders){
+ stop();const scope=room(),scene=s.room,day=s.day;
+ if(playbackRequest && !await playbackRequest)return;
+ if(busy||room()!==scope||s.room!==scene||s.day!==day){notice("请在当前场次重新试算。",true);return}
+ const button=$("preview"),revision=s.rev,asOf=s.t;button.disabled=true;
+ try{
+  const response=await fetch("/api/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",orders,mode:scope,rev:revision})}),data=await response.json();
+  if(scope!==room()||s.room!==scene||s.day!==day||s.rev!==revision)return;
+  if(!response.ok)throw Error(data.error||"试算失败");
+  const rows=data.orders.map(o=>{const filled=o.n-o.left;return [escape(s.accounts[o.who].name),sideLabel(o.side),fmt(o.p),filled,o.left,filled?fmt(o.gross/filled,3):"—",fmt(o.fees.reduce((a,b)=>a+b,0)),o.side==="B"?fmt(o.reserve[0])+" 元":o.reserve[1]+" 股"]});
+  modal("委托试算",`<p>${day} · ${time(asOf)} 的盘口。正式提交时按届时盘口重新撮合。</p>`+table(["账户","方向","限价","预计成交（股）","待成（股）","成交均价","本次费用（元）","余单冻结"],rows)+"<h3>试算后账户</h3>"+table(["账户","可用资金","冻结资金","持股","可卖","冻结股数"],data.accounts.map(a=>[escape(a.name),fmt(a.free),fmt(a.locked),a.shares,a.sellable,a.stockLocked])))
+ }catch(e){modal("委托试算","<p>"+escape(e.message)+"</p>")}finally{button.disabled=false}
+}
 function nextDay(){stop();modal("进入下一交易日",`<p>完成本日剩余撮合，未成余单到期。账户持仓和盈亏结转，当日买入股份转为可卖。</p><button id="goNext" class="primary">结算并进入下一日</button><p id="nextmsg"></p>`);$("goNext").onclick=async()=>{if(await action({action:"next",style:$("style")?.value||"随机"})){$("drawer").close();notice("上日已归档，持仓已结转。")}else $("nextmsg").textContent=$("notice").textContent}}
 setInterval(async()=>{if(!playing||auto||busy||!s)return;const t=Math.min(s.marketEnd,Math.floor(startMarket+(performance.now()-startReal)*speed/1000));if(t>s.t){playbackRequest=action({action:"advance",target:t});try{await playbackRequest}finally{playbackRequest=null}}if(s.t>=s.marketEnd)stop()},650);
 function levels(side){
@@ -199,11 +218,24 @@ function levels(side){
  return [...grouped.values()].sort((a,b)=>side==="B"?b.p-a.p:a.p-b.p);
 }
 function book(){
- const bids=levels("B"),asks=levels("S");const max=Math.max(1,...[...bids.slice(0,5),...asks.slice(0,5)].map(x=>x.q));
- function row(r,side,i){return `<button class="level ${side==="B"?"bid":"ask"}" style="--w:${r?r.q/max*65:0}%" ${r?`data-price="${r.p}" data-dir="${side}"`:"disabled"}><span>${side==="B"?"买":"卖"}${"一二三四五"[i]}</span><b>${r?colored(fmt(r.p),r.p-s.prev):"—"}</b><span>${r?big(r.q/100):"—"}</span></button>`}
- $("book").innerHTML=[4,3,2,1,0].map(i=>row(asks[i],"S",i)).join("")+'<div class="split"></div>'+[0,1,2,3,4].map(i=>row(bids[i],"B",i)).join("");
- $("book").querySelectorAll("[data-price]").forEach(b=>b.onclick=()=>{const e=mode==="lab"?$("p"+(b.dataset.dir==="S"?"B":"S")):$("pOne");if(e){e.value=(+b.dataset.price/100).toFixed(2);e.focus()}else{$("depthAll").click()}})
+ const bids=levels("B"),asks=levels("S"),top=[...bids.slice(0,5),...asks.slice(0,5)];
+ const max=Math.max(1,...top.map(x=>x.q));
+ function row(r,side,i){
+  const tier=(side==="B"?"买":"卖")+"一二三四五"[i];
+  return `<button class="level ${side==="B"?"bid":"ask"}" style="--w:${r?r.q/max*72:0}%" ${r?`data-price="${r.p}" data-dir="${side}" title="${tier} ${fmt(r.p)} 元 · ${r.q.toLocaleString()} 股"`:"disabled"}><span>${tier}</span><b>${r?colored(fmt(r.p),r.p-s.prev):"—"}</b><span>${r?big(r.q/100):"—"}</span></button>`
+ }
+ const spread=bids.length&&asks.length?asks[0].p-bids[0].p:null;
+ const spreadText=spread===null?"等待双边报价":spread<0?"报价交叉 "+fmt(-spread)+" 元":"买卖价差 "+fmt(spread)+" 元";
+ $("book").innerHTML=[4,3,2,1,0].map(i=>row(asks[i],"S",i)).join("")+`<div class="spread"><span>${spreadText}</span></div>`+[0,1,2,3,4].map(i=>row(bids[i],"B",i)).join("")
 }
+$("book").onclick=e=>{
+ const level=e.target.closest("[data-price]");if(!level)return;
+ const side=mode==="lab"?(level.dataset.dir==="S"?"B":"S"):$("side")?.value;
+ const field=mode==="lab"?$("p"+side):$("pOne");
+ if(!field){$("depthAll").click();return}
+ field.value=(Number(level.dataset.price)/100).toFixed(2);field.focus();
+ notice(`${level.firstElementChild.textContent} ${field.value} 元已填入${sideLabel(side)}限价，等待提交。`)
+};
 const colored=(value,diff)=>`<span class="price-${diff>0?"up":diff<0?"down":"flat"}">${value}</span>`;
 const dl=(label,val)=>`<div><dt>${label}</dt><dd>${val}</dd></div>`;
 function quoteMetrics(){
@@ -338,7 +370,17 @@ function draw(){
  else{
  const maxVol=Math.max(1,...points.map(r=>line?r[2]:r.vol));
  const step=timed?(right-left)/(daySpan/60):(right-left)/points.length;
- if(line){g.save();g.beginPath();g.rect(left,top-1,right-left,bottom-top+2);g.clip();g.strokeStyle="#2476ad";g.lineWidth=1.8;g.beginPath();points.forEach((p,i)=>{if(i)g.lineTo(x(i),y(p[1]));else g.moveTo(x(i),y(p[1]))});g.stroke();g.fillStyle="#176aa5";g.beginPath();g.arc(x(points.length-1),y(points.at(-1)[1]),3,0,Math.PI*2);g.fill();g.restore()}
+ if(line){
+  g.save();g.beginPath();g.rect(left,top-1,right-left,bottom-top+2);g.clip();
+  g.strokeStyle="#8095a5";g.setLineDash([4,4]);g.beginPath();g.moveTo(left,y(s.prev));g.lineTo(right,y(s.prev));g.stroke();g.setLineDash([]);
+  function trace(column,color,width){
+   g.strokeStyle=color;g.lineWidth=width;g.beginPath();
+   points.forEach((point,i)=>{if(i)g.lineTo(x(i),y(point[column]));else g.moveTo(x(i),y(point[column]))});g.stroke()
+  }
+  trace(1,"#2476ad",1.9);
+  if(showAverage){g.setLineDash([5,3]);trace(3,"#a56a16",1.5);g.setLineDash([])}
+  g.fillStyle="#176aa5";g.beginPath();g.arc(x(points.length-1),y(points.at(-1)[1]),3,0,Math.PI*2);g.fill();g.restore()
+ }
  points.forEach((p,i)=>{const c=line?"#98bfda":p.close>=p.open?"#c95154":"#278f79";g.fillStyle=c;g.strokeStyle=c;g.lineWidth=1;
  if(!line){g.beginPath();g.moveTo(x(i),y(p.high));g.lineTo(x(i),y(p.low));g.stroke();g.fillRect(x(i)-Math.max(.6,step*.62)/2,Math.min(y(p.open),y(p.close)),Math.max(.6,step*.62),Math.max(1,Math.abs(y(p.open)-y(p.close))))}
  const v=(line?p[2]:p.vol)/maxVol*18;g.fillRect(x(i)-Math.max(.6,step*.6)/2,base-v,Math.max(.6,step*.6),v)});
@@ -351,10 +393,31 @@ function draw(){
   g.textAlign="left"
  }
  const i=chartIndex===null?points.length-1:Math.min(points.length-1,chartIndex),p=points[i];
- if(p&&chartIndex!==null){g.strokeStyle="#63849a";g.setLineDash([3,3]);g.beginPath();g.moveTo(x(i),top);g.lineTo(x(i),base);g.stroke();g.setLineDash([])}
+ const tip=$("chartTip");
+ $("chartLegend").hidden=!line;$("avgToggle").setAttribute("aria-pressed",String(showAverage));$("refKey").textContent=mode==="lab"?"参考价":"昨收";
+ tip.hidden=!p||chartIndex===null;
+ if(!tip.hidden){
+  const close=line?p[1]:p.close,yy=y(close);
+  g.strokeStyle="#63849a";g.lineWidth=1;g.setLineDash([3,3]);g.beginPath();
+  g.moveTo(x(i),top);g.lineTo(x(i),base);
+  if(yy>=top&&yy<=bottom){g.moveTo(left,yy);g.lineTo(right,yy)}g.stroke();g.setLineDash([]);
+  const title=line?time(p[0]):p.date;
+  const rows=line?[["成交价",fmt(close)],["当日均价",fmt(p[3],3)],["较参考价",pct(close,s.prev)],["本笔成交量",big(p[2])+" 股"]]:
+   [["开 / 收",fmt(p.open)+" / "+fmt(p.close)],["高 / 低",fmt(p.high)+" / "+fmt(p.low)],["成交量",big(p.vol)+" 股"],["成交额",big(p.amount/100)+" 元"]];
+  if(line&&timed)rows[3][0]="本分钟成交量";
+  tip.innerHTML="<strong>"+title+"</strong>"+rows.map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join("");
+  const tw=tip.offsetWidth;tip.style.left=Math.max(0,Math.min(w-tw,x(i)+tw+18<w?x(i)+12:x(i)-tw-12))+"px"
+ }
  $("chartmeta").textContent=p?(line?`${mode==="lab"?"第 "+(s.printCount-points.length+i+1)+" 笔":time(p[0])}　成交 ${fmt(p[1])} 元　${big(p[2])} 股`:`${p.date}　开 ${fmt(p.open)}　高 ${fmt(p.high)}　低 ${fmt(p.low)}　收 ${fmt(p.close)}`):`开局参考 ${fmt(s.prev)} 元`;
  $("rangeLabel").textContent=line?((chartScale==="auto"?"自适应":"固定")+" ±"+((hi-s.prev)/s.prev*100).toFixed(2)+"% · "+(mode==="lab"?"逐笔成交":"分钟末笔成交")+(s.printCount&&(s.summary.high>hi||s.summary.low<lo)?" · 有成交超出区间":"")):(points.length?`${points[0].date} — ${points.at(-1).date} · ${points.length} 根`:"暂无 K 线")
 }
+$("avgToggle").onclick=()=>{showAverage=!showAverage;localStorage.setItem("showAverage",showAverage?"on":"off");draw()};
+$("plot").onkeydown=e=>{
+ if(!viewBars.length||!["ArrowLeft","ArrowRight","Home","End","Escape"].includes(e.key))return;
+ e.preventDefault();const last=viewBars.length-1,current=chartIndex??last;
+ chartIndex=e.key==="Escape"?null:e.key==="Home"?0:e.key==="End"?last:Math.max(0,Math.min(last,current+(e.key==="ArrowLeft"?-1:1)));draw()
+};
+$("plot").onblur=()=>{chartIndex=null;draw()};
 $("plot").onpointermove=e=>{
  const x=e.clientX-e.currentTarget.getBoundingClientRect().left;
  if(!chartPositions.length||x>chartPositions.at(-1)+12){chartIndex=null;draw();return}
@@ -378,7 +441,56 @@ $("chartSettings").onclick=()=>{
 $("range").onchange=()=>{chartIndex=null;draw()};document.querySelectorAll("[data-period]").forEach(b=>b.onclick=()=>{period=b.dataset.period;followFirstTrade=false;chartIndex=null;draw()});
 document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>load(b.dataset.mode));
 $("dismiss").onclick=()=>$("drawer").close();
-$("depthAll").onclick=()=>{const rows=[];for(const side of ["S","B"])for(const g of levels(side))for(const r of g.orders)rows.push([sideLabel(side),fmt(g.p),r.left??r.n,r.avail??r.left,escape(r.id),r.who===undefined?"背景委托":escape(s.accounts[r.who].name)]);modal("全量订单簿",table(["方向","价格","剩余股数","可分配","订单标识","来源"],rows,"暂无挂单"))};
+$("depthAll").onclick=()=>{
+ stop();
+ const sides={B:levels("B"),S:levels("S")},own=(s.working||[]).filter(o=>o.who===who);
+ const lab=mode==="lab";
+ function show(){
+  const total=side=>sides[side].slice(0,5).reduce((sum,r)=>sum+r.q,0);
+  const buy=total("B"),sell=total("S"),share=buy+sell?buy/(buy+sell)*100:50;
+  const ladder=side=>{
+   let cumulative=0;
+   const rows=sides[side].map((r,i)=>{
+    cumulative+=r.q;
+    return [`<button class="link" data-queue="${side}-${i}">${fmt(r.p)} ↗</button>`,r.q.toLocaleString(),cumulative.toLocaleString(),r.orders.length]
+   });
+   return `<section><h3>${side==="B"?"买盘":"卖盘"}</h3>${table(["价格（元）","挂单（股）","累计（股）","笔数"],rows,"暂无挂单")}</section>`
+  };
+  const wallets=!lab&&own.length?"<h3>本账户在簿委托</h3>"+table(["委托","方向","限价","待成（股）"],own.map(o=>["#"+o.id,sideLabel(o.side),fmt(o.p),o.left])):"";
+  modal("全量订单簿",`<div class="depth-totals"><span>五档买量 <b>${big(buy/100)} 手</b></span><span>五档卖量 <b>${big(sell/100)} 手</b></span></div><div class="depth-ratio" aria-hidden="true"><i style="width:${share}%"></i></div><div class="depth-ladders">${ladder("B")}${ladder("S")}</div>${wallets}`);
+  document.querySelectorAll("[data-queue]").forEach(b=>b.onclick=()=>{
+   const [side,i]=b.dataset.queue.split("-"),level=sides[side][Number(i)];
+   const rows=level.orders.slice().sort((a,b)=>a.seq-b.seq).map((r,j)=>[j+1,escape(r.id),r.who===undefined?"背景委托":escape(s.accounts[r.who].name),r.left??r.n,r.avail??r.left]);
+   modal((side==="B"?"买盘":"卖盘")+" · "+fmt(level.p)+" 元",'<button id="backDepth" class="link">← 全部价位</button>'+table(["入簿顺序","委托号","来源","剩余（股）","可分配（股）"],rows));
+   $("backDepth").onclick=show
+  })
+ }
+ show()
+};
+$("matchReplay").onclick=async()=>{
+ stop();
+ while(busy)await new Promise(resolve=>setTimeout(resolve,25));
+ if(mode!=="lab")return;
+ const rev=s.rev,bookSide=room();
+ if(!s.printCount){
+  const bid=levels("B")[0],ask=levels("S")[0];
+  const why=bid&&ask?`买一 ${fmt(bid.p)} 元，卖一 ${fmt(ask.p)} 元，还相差 ${fmt(ask.p-bid.p)} 元。`:bid?"买单已入簿，正在等待卖方报价。":ask?"卖单已入簿，正在等待买方报价。":"当前订单簿为空。";
+  modal("撮合回放",`<p class="match-empty">${why}</p><p>买入限价达到卖出限价时，这里会记录双方委托和实际成交价。</p>`);return
+ }
+ let serial=0;
+ async function show(index){
+  const request=++serial;
+  try{
+   const response=await fetch(`/api/match?mode=${bookSide}&rev=${rev}&index=${index}`),m=await response.json();
+   if(request!==serial)return;if(!response.ok)throw Error(m.error);
+   const card=(leg,title)=>`<article class="match-leg"><small>${title} · ${time(leg.entered)}</small><h3>${sideLabel(leg.side)} #${leg.id} <span>${escape(leg.name)}</span></h3><p>限价 <b>${fmt(leg.limit)}</b> 元</p><p>本笔成交前 ${leg.before.toLocaleString()} 股，成交后余 <b>${leg.after.toLocaleString()}</b> 股</p></article>`;
+   const reason=m.taker.side==="B"?"买入限价达到在簿卖价":"卖出限价低于或等于在簿买价";
+   modal("撮合回放",`<div class="match-head"><div><small>${m.date} · ${time(m.t)}</small><h3>第 ${m.index+1} 笔成交</h3></div><div><strong>${fmt(m.price)}</strong> 元 <span>× ${m.qty.toLocaleString()} 股</span></div></div><div class="match-legs">${card(m.maker,"先入簿")}${card(m.taker,"后到达")}</div><p class="match-reason">${reason}，按先入簿的 #${m.maker.id} 报价 <b>${fmt(m.price)} 元</b> 成交。成交量取双方待成股数的较小值。</p><div class="pagination"><small>${m.index+1} / ${m.total} 笔</small><button id="prevMatch" ${index?"":"disabled"}>上一笔</button><button id="nextMatch" ${index+1<m.total?"":"disabled"}>下一笔</button></div>`);
+   $("prevMatch").onclick=()=>show(index-1);$("nextMatch").onclick=()=>show(index+1)
+  }catch(e){modal("撮合回放","<p>"+escape(e.message)+"</p>")}
+ }
+ await show(s.printCount-1)
+};
 let recordRequest=0;
 async function openRecords(kind="orders"){
  stop();
