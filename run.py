@@ -1,0 +1,447 @@
+"""金三角交易系统 · localhost web server (Python + openpyxl)."""
+import argparse
+from contextlib import closing
+from decimal import Decimal
+import json
+import random
+import secrets
+import sqlite3
+import sys
+import zlib
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from openpyxl import load_workbook
+from src import trading as m
+from src import replay, accounts, tick_detail
+
+ROOT=Path(__file__).resolve().parent
+DATA=ROOT/"data"
+DB=DATA/"market.sqlite"
+WORKBOOK=DATA/"工商银行历史数据.xlsx"
+BASE="2026-11-30"
+
+
+@lru_cache(maxsize=1)
+def historical():
+    wb=load_workbook(WORKBOOK,read_only=True,data_only=True)
+    try:
+        bars=[]
+        for dt,op,cl,hi,lo,hands,amount,*_ in list(wb["历史日线"].values)[1:]:
+            bars.append(dict(date=dt.date().isoformat(),open=round(op*100),close=round(cl*100),
+                             high=round(hi*100),low=round(lo*100),vol=int(hands)*100,amount=round(amount*100),prev=round(_[0]*100),source="真实"))
+        ticks=[[r[1],round(r[2]*100),r[3],round(r[4]*100),r[5],r[6],r[8],r[9],r[7],r[10],r[11]]
+               for r in list(wb["逐笔成交样本"].values)[1:]]
+        audit=dict(list(wb["来源与处理"].values)[1:])
+        return bars,ticks,{k:audit[k] for k in ("历史范围与锚点","追加日线与取数时间","追加核验","日线交叉核对","逐笔核验","样本量额差异","验证边界") if k in audit}
+    finally:
+        wb.close()
+
+
+@lru_cache(maxsize=1)
+def valuations():
+    with closing(load_workbook(WORKBOOK, read_only=True, data_only=True)) as book:
+        if "估值参数" in book.sheetnames:
+            return list(book["估值参数"].values)[1:]
+    from src.prepare_history import valuation_rows
+    return valuation_rows()
+
+
+@lru_cache(maxsize=1)
+def sample_ordered():
+    return tick_detail.rows_for_real(historical()[1])
+
+
+def pack(obj):
+    return zlib.compress(json.dumps(obj,ensure_ascii=False,separators=(",",":")).encode(),1)
+
+
+def unpack(blob):
+    return json.loads(zlib.decompress(blob))
+
+
+def initialize():
+    DATA.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.executescript("""CREATE TABLE IF NOT EXISTS session(mode TEXT PRIMARY KEY, state BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS day(mode TEXT, date TEXT, tape BLOB, archive BLOB, PRIMARY KEY(mode,date));
+        CREATE TABLE IF NOT EXISTS account_name(name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS closed_account(id INTEGER PRIMARY KEY, system TEXT, name TEXT, day TEXT, equity INTEGER, state BLOB);
+        CREATE TABLE IF NOT EXISTS history_save(id TEXT PRIMARY KEY, start TEXT, day TEXT, names TEXT, state BLOB);""")
+        for mode in ("lab","auto","history","sim"):
+            if not db.execute("select 1 from session where mode=?",(mode,)).fetchone():
+                bars=historical()[0]
+                anchor = replay.SAMPLE if mode=="history" else BASE
+                b = bars[-1] if mode=="sim" else next(b for b in bars if b["date"]==anchor)
+                s=m.initial("lab" if mode=="auto" else mode,b["date"] if mode=="history" else m.next_date(b["date"]),b["prev"] if mode=="history" else b["close"])
+                s["room"]=mode
+                if mode=="sim": s["anchorDay"]=b["date"]
+                if mode=="auto": s["demo"]={"seed":42,"index":0,"log":[]}
+                start_day(db,s,"随机")
+                db.execute("insert into session values(?,?)",(mode,pack(s)))
+        accounts.migrate(db,pack,unpack)
+
+
+def start_day(db,s,style):
+    s["style"]=style
+    frames=m.tape(secrets.randbits(64),s["prev"],style) if s["mode"]=="sim" else []
+    if s["mode"]=="history":
+        b=next(b for b in historical()[0] if b["date"]==s["day"])
+        frames=replay.frames(b,historical()[1])
+        s["depthKey"]=None
+    db.execute("insert into day(mode,date,tape) values(?,?,?)",(s.get("room",s["mode"]),s["day"],pack(frames)))
+    if frames: advance(s,frames,m.START)
+
+
+def advance(s,frames,target):
+    if s["mode"]!="history": return m.advance(s,frames,target)
+    if type(target) not in (int,float) or not s["t"]<=target<=m.END:
+        raise ValueError("时钟只允许向前")
+    while s["cursor"]<len(frames) and frames[s["cursor"]][0]<=target:
+        f=frames[s["cursor"]]; s["cursor"]+=1; replay.consume(s,f)
+    s["t"]=target
+
+
+@lru_cache(maxsize=4)
+def decode_frames(blob):
+    return unpack(blob)
+
+
+def read_tape(db,s):
+    row=db.execute("select tape from day where mode=? and date=?",(s.get("room",s["mode"]),s["day"])).fetchone()
+    return decode_frames(row[0])
+
+
+def day_news(s):
+    rng = random.Random("news-v2/"+s["day"]+s.get("newsKey",""))
+    items = [
+        ("偏多","存款挂牌利率下调，工行负债成本有望回落","若定期存款到期后以较低利率续存，利息支出可能下降。"),
+        ("偏空","贷款报价利率下调，工行存量贷款面临重定价","资产收益率可能先于存款成本下行，净息差承压。"),
+        ("分化","降准预期升温，市场关注银行信贷投放","释放的流动性有助于放贷，收益仍取决于有效融资需求。"),
+        ("偏多","基建项目融资需求回暖，工行对公业务受关注","重大项目提款可能带动中长期贷款余额增长。"),
+        ("偏空","部分行业偿债压力上升，关注工行信用成本","企业现金流转弱可能增加计提减值准备的压力。"),
+        ("分化","加息预期升温，工行存贷两端面临重定价","贷款利息收入和存款利息支出调整的速度可能不同。"),
+        ("偏多","跨境结算需求增加，工行手续费收入受关注","企业跨境收付更活跃，有助于扩大结算服务规模。"),
+        ("偏空","按揭提前还款增多，工行零售贷款增速承压","提前偿还的按揭需要新的优质信贷需求承接。"),
+        ("分化","人民币汇率波动，企业外汇避险需求升温","结售汇业务机会增加的同时，风险管理要求也会上升。"),
+        ("偏多","养老金业务扩容，工行托管与代销业务受关注","长期资金入市可能带来托管与财富管理服务需求。"),
+        ("分化","国债收益率回落，关注工行债券投资组合","存量债券价格可能上涨，再投资收益率也可能下降。"),
+        ("偏空","定期存款竞争升温，银行揽储成本受关注","高成本存款占比上升可能抵消部分资产端收益。"),
+    ]
+    rng.shuffle(items)
+    times = [m.START-1200,m.START,m.CONT+120,35000,36600,38400,40500,47000,48900,53500]
+    return [[t,*item] for t,item in zip(times,items) if t<=s["t"]]
+
+
+def state_view(s):
+    v={k:value for k,value in s.items() if k not in ("book","accounts","orders","trades","ledger","newsKey","public")}
+    lab=s["mode"]=="lab"
+    v["accounts"]=[m.holdings(s,i) for i in range(len(s["accounts"]))]
+    v["orders"]=s["orders"][-250:][::-1]
+    v["trades"]=s["trades"][-250:][::-1]; v["ledger"]=s["ledger"][-250:][::-1]
+    active=list(m.active_orders(s))
+    v["working"]=[dict(o, reserve=m.reserved(o,lab)) for o in reversed(active)]
+    v["levels"]=active if lab else list(s["book"].values())
+    v["summary"]=m.bar(s)
+    cutoff = s["day"] if s["mode"]=="history" else s.get("anchorDay",BASE)
+    basis = next((v for v in reversed(valuations()) if v[0]<=cutoff), None)
+    v["valuation"] = dict(year=basis[1],eps=basis[2],shares=basis[3],ttm=basis[4],totalShares=(basis[6] if len(basis)>6 else 356406257089)) if basis else {}
+    points={}
+    for t,p,n,_ in s["public"]:
+        minute=int(t)//60
+        if minute not in points: points[minute]=[t,p,n]
+        else: points[minute]=[t,p,points[minute][2]+n]
+    v["points"]=list(points.values()) if not lab else [x[:3] for x in s["public"][-500:]]
+    v["public"]=s["public"][-80:]
+    v["printCount"]=len(s["public"])
+    v["source"]=("真实逐笔 · 模拟盘口" if s["day"]==replay.SAMPLE else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
+    v["lastDay"]=historical()[0][-1]["date"]
+    v["phase"]="连续竞价" if lab else m.phase(s["t"])
+    v["news"]=day_news(s)
+    return v
+
+
+def random_order(s, rng, active):
+    """Choose one affordable order; prefer the opposite best quote on some draws."""
+    choices = []
+    mark = s["last"] or s["prev"]
+    for who in range(2):
+        balance = m.holdings(s, who)
+        for side in (m.BUY, m.SELL):
+            opposite = m.SELL if side == m.BUY else m.BUY
+            book = m.ordered([o for o in active if o["side"] == opposite], opposite)
+            price = max(1, mark + rng.randint(-5, 5))
+            if book and rng.random() < .72:
+                offset = rng.randrange(3)
+                price = max(1, book[0]["p"] + (offset if side == m.BUY else -offset))
+            if any(o["who"] == who and m.crosses(side, price, o["p"]) for o in book):
+                continue
+            shares = balance["free"] // price if side == m.BUY else balance["sellable"]
+            lots = min(8, shares // 100)
+            if lots:
+                choices.append(dict(who=who, side=side, price=str(Decimal(price) / 100),
+                                    qty=rng.randint(1, lots) * 100))
+    return rng.choice(choices) if choices else None
+
+
+def auto_step(db, s):
+    demo = s["demo"]
+    daily_steps = 40
+    index = demo["index"]
+    if index and index % daily_steps == 0:
+        act(db, s, {"action": "next"})
+    minute = (index % daily_steps) * 239 // (daily_steps - 1)
+    s["t"] = m.CONT + minute * 60 if minute < 120 else m.PM + (minute - 120) * 60
+    rng = random.Random(f'lab/v1/{demo["seed"]}/{index}')
+    active = list(m.active_orders(s))
+    request = None
+    if not active or rng.random() >= .17:
+        request = random_order(s, rng, active)
+    if request:
+        before = len(s["public"])
+        m.submit(s, request)
+        order = s["orders"][-1]
+        verb = "买入" if order["side"] == m.BUY else "卖出"
+        name = s["accounts"][order["who"]]["name"]
+        message = f'{name} 报{verb} #{order["id"]}，{order["n"]} 股，限价 {order["p"]/100:.2f} 元。'
+        fills = s["public"][before:]
+        if fills:
+            for _, price, qty, ref in fills:
+                resting = ref.split("/")[0]
+                message += f' 与在簿 #{resting} 成交 {qty} 股，按该单报价 {price/100:.2f} 元成交。'
+            if order["left"]:
+                message += f' 剩余 {order["left"]} 股继续挂单。'
+        else:
+            opposite = m.SELL if order["side"] == m.BUY else m.BUY
+            queue = m.ordered([o for o in active if o["side"] == opposite], opposite)
+            if queue:
+                message += f' 对手最优报价 {queue[0]["p"]/100:.2f} 元，价格未交叉。'
+            else:
+                message += ' 对手一侧暂无挂单。'
+            message += ' 委托入簿等候，最新成交价保持原值。'
+    elif active:
+        order = rng.choice(active)
+        m.cancel(s, order)
+        name = s["accounts"][order["who"]]["name"]
+        message = f'{name} 撤销 #{order["id"]} 的剩余 {order["canceled"]} 股，冻结资产释放。'
+    else:
+        message = "两户当前均无可申报的整手数量，等待下一交易日。"
+    demo["index"] = index + 1
+    demo["log"].append([index + 1, s["day"], message])
+    demo["log"] = demo["log"][-80:]
+
+
+def switch_history(db, s, body):
+    resuming = body.get("action") == "resume"
+    current = s.get("room","history")
+    if resuming:
+        row = db.execute("select state from history_save where id=?", (body.get("scene"),)).fetchone()
+        if not row:
+            raise ValueError("未找到历史场次")
+        new = unpack(row[0])
+    else:
+        day = body.get("date","")
+        bar = next((b for b in historical()[0] if b["date"]==day and day>=replay.SAMPLE), None)
+        if not bar:
+            raise ValueError("请选择交易日列表中的日期")
+        new = m.initial("history", day, bar["prev"])
+        new.update(room="history-"+secrets.token_hex(8), startDay=day)
+        for a in new["accounts"]: a["registered"] = False
+        start_day(db, new, "随机")
+    names = [a["name"] for a in s["accounts"] if a.get("registered")]
+    if names or s["orders"] or s["archives"] or s["t"]!=m.START:
+        first = s.get("startDay") or (s["archives"][0]["date"] if s["archives"] else s["day"])
+        db.execute("insert or replace into history_save values(?,?,?,?,?)",
+                   (current,first,s["day"],"、".join(names),pack(s)))
+    else:
+        db.execute("delete from day where mode=?", (current,))
+    if resuming: db.execute("delete from history_save where id=?", (new["room"],))
+    rev = s["rev"]
+    s.clear(); s.update(new,rev=rev)
+
+
+def start_demo(db,s,seed):
+    if type(seed)!=int or not 0<=seed<=2147483647:
+        raise ValueError("请输入 0 至 2147483647 的整数种子")
+    round_no=s.get("demo",{}).get("round",0)+1
+    for wallet in s["accounts"]:
+        if wallet.get("systemOwned"):
+            db.execute("delete from account_name where name=?",(wallet["name"].casefold(),))
+    while True:
+        names=[f"系统{round_no:06d}·资金户",f"系统{round_no:06d}·持股户"]
+        if not db.execute("select 1 from account_name where name in (?,?)",names).fetchone(): break
+        round_no+=1
+    db.execute("delete from day where mode='auto' or mode glob 'auto-[0-9a-f]*'")
+    rev=s["rev"];s.clear();s.update(m.initial("lab",m.next_date(BASE),m.ANCHOR))
+    s.update(room="auto",rev=rev,demo={"seed":seed,"round":round_no,"index":0,"log":[]})
+    for wallet,name in zip(s["accounts"],names):
+        accounts.named(wallet,accounts.reserve_name(db,name),s["day"])
+        wallet["systemOwned"]=True
+    start_day(db,s,"随机")
+
+
+def close_accounts(db,s,body):
+    who = body.get("who")
+    accounts.require_account(s,who)
+    if body.get("confirmName") != s["accounts"][who]["name"]:
+        raise ValueError("请核对待销户的账户名称")
+    if s["mode"] != "lab":
+        accounts.archive_account(db,s,who,s["mode"],pack)
+        return
+    if body.get("pair") is not True:
+        raise ValueError("双账户实验须确认两户一同封存")
+    for owner in range(2):
+        accounts.archive_account(db,s,owner,"lab",pack)
+    db.execute("update day set mode=? where mode='lab'",("lab-closed-"+secrets.token_hex(8),))
+    rev=s["rev"];s.clear();s.update(m.initial("lab",m.next_date(BASE),m.ANCHOR),room="lab",rev=rev)
+    for a in s["accounts"]: a["registered"]=False
+    start_day(db,s,"随机")
+
+
+def act(db,s,body):
+    command=body.get("action")
+    lab=s["mode"]=="lab"
+    if s.get("room")=="auto" and command in ("close_account","account"):
+        raise ValueError("演示账户在每轮开始时由系统自动更换")
+    if command=="close_account":
+        close_accounts(db,s,body)
+        return
+    if command=="account":
+        accounts.open_accounts(db,s,body)
+        return
+    if command=="auto_step": accounts.require_account(s,0)
+    if s.get("room")=="auto" and command not in ("auto_step","auto_seed","next"):
+        raise ValueError("随机演示由两户自动报价")
+    if command=="auto_step" and s.get("room")=="auto":
+        auto_step(db,s)
+    elif command=="auto_seed" and s.get("room")=="auto":
+        start_demo(db,s,body.get("seed"))
+    elif command=="submit":
+        batch=body.get("orders")
+        if not isinstance(batch,list) or not 1<=len(batch)<=2 or (len(batch)>1 and not lab):
+            raise ValueError("委托数量不正确")
+        if lab and s["room"]=="lab":
+            s["t"]=min(s["t"]+60,m.CALL-1)
+            if m.LUNCH<=s["t"]<m.PM: s["t"]=m.PM
+        for order in batch:
+            accounts.require_account(s,order.get("who"))
+            m.submit(s,order)
+    elif command=="cancel":
+        accounts.require_account(s,body.get("who"))
+        o=next((o for o in m.active_orders(s) if o["id"]==body.get("id") and o["who"]==body.get("who")),None)
+        if not o: raise ValueError("该账户没有这笔可撤委托")
+        m.cancel(s,o)
+    elif command in ("choose","resume") and s["mode"]=="history":
+        switch_history(db,s,body)
+    elif command in ("advance","step") and not lab:
+        frames=read_tape(db,s)
+        target=body.get("target") if command=="advance" else (frames[s["cursor"]][0] if s["cursor"]<len(frames) else m.END)
+        advance(s,frames,target)
+    elif command=="next":
+        style=body.get("style","随机")
+        if style not in m.STYLES: raise ValueError("行情风格无效")
+        nextday=m.next_date(s["day"])
+        if s["mode"]=="history":
+            nextday=next((b["date"] for b in historical()[0] if b["date"]>s["day"]),None)
+            if not nextday: raise ValueError("已到历史底表最后一个交易日")
+        if not lab: advance(s,read_tape(db,s),m.END)
+        for o in list(m.active_orders(s)): m.cancel(s,o,True)
+        bar=m.bar(s)
+        archive={"bar":bar,"public":s["public"],"accounts":[m.holdings(s,i) for i in range(len(s["accounts"]))],
+                 "news":state_view(s)["news"]}
+        db.execute("update day set archive=? where mode=? and date=?",(pack(archive),s.get("room",s["mode"]),s["day"]))
+        s["archives"].append(bar)
+        for a in s["accounts"]: a["today"]=0
+        s.update(day=nextday,prev=next((b["prev"] for b in historical()[0] if s["mode"]=="history" and b["date"]==nextday),bar["close"]),last=None,closed=None,newsKey=secrets.token_hex(5),
+                 t=m.CONT if lab else m.START,cursor=0,book={},public=[])
+        start_day(db,s,style)
+    else: raise ValueError("未知操作")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,code,data,kind="application/json; charset=utf-8"):
+        if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False,separators=(",",":")).encode()
+        self.send_response(code); self.send_header("Content-Type",kind)
+        self.send_header("Cache-Control","no-store"); self.send_header("Content-Length",str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+
+    def do_GET(self):
+        url=urlsplit(self.path); q=parse_qs(url.query)
+        mode=q.get("mode",["lab"])[0]
+        if mode not in ("sim","lab","history","auto"): return self.reply(400,{"error":"模式无效"})
+        try:
+            if url.path in ("/","/app.js","/style.css"):
+                name,typ={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/style.css":("style.css","text/css")}[url.path]
+                return self.reply(200,(ROOT/"src"/name).read_bytes(),typ+"; charset=utf-8")
+
+            if url.path=="/api/sample":
+                if mode=="history": return self.reply(200,{"rows":[],"audit":{}})
+                bars,ticks,audit=historical(); offset=max(0,int(q.get("offset",[0])[0]))
+                return self.reply(200,dict(total=len(ticks),offset=offset,rows=ticks[offset:offset+35],audit=audit))
+            with closing(sqlite3.connect(DB)) as db, db:
+                s=unpack(db.execute("select state from session where mode=?",(mode,)).fetchone()[0])
+                if url.path=="/api/closed":
+                    ident=q.get("id",[None])[0]
+                    if ident is None:
+                        return self.reply(200,db.execute("select id,name,day,equity from closed_account where system=? order by id desc",(mode,)).fetchall())
+                    item=db.execute("select state from closed_account where system=? and id=?",(mode,ident)).fetchone()
+                    return self.reply(200,unpack(item[0])) if item else self.reply(404,{"error":"未找到该销户记录"})
+                if url.path=="/api/ticks" and mode=="history":
+                    real=sample_ordered() if s["day"]==replay.SAMPLE else None
+                    synthetic=[] if real is not None else [f for f in read_tape(db,s) if f[1]=="print"]
+                    result=tick_detail.page(s,q,real,synthetic)
+                    if isinstance(result,bytes): return self.reply(200,result,"text/csv; charset=utf-8")
+                    return self.reply(200,result)
+                if url.path=="/api/calendar" and mode=="history":
+                    return self.reply(200,[b["date"] for b in historical()[0] if b["date"]>=replay.SAMPLE])
+                if url.path=="/api/scenes" and mode=="history":
+                    return self.reply(200,db.execute("select id,start,day,names from history_save order by start desc").fetchall())
+                if url.path=="/api/state": return self.reply(200,state_view(s))
+                if url.path=="/api/history":
+                    bars=historical()[0]
+                    if mode in ("lab","auto"): return self.reply(200,[b for b in bars if b["date"]<=BASE])
+                    return self.reply(200,[b for b in bars if b["date"]<s["day"] and (mode!="sim" or b["date"]<=s.get("anchorDay",BASE))])
+                if url.path=="/api/markettrades": return self.reply(200,s["public"][::-1])
+                if url.path=="/api/archive":
+                    row=db.execute("select archive from day where mode=? and date=?",(s.get("room",mode),q.get("date",[""])[0])).fetchone()
+                    if row and row[0]: return self.reply(200,unpack(row[0]))
+                if url.path=="/api/records":
+                    key=q.get("type",["orders"])[0]
+                    if key not in ("orders","trades","ledger"): raise ValueError("流水类型无效")
+                    return self.reply(200,list(reversed(s[key])))
+            self.reply(404,{"error":"资源不存在"})
+        except (ValueError,TypeError) as exc: self.reply(400,{"error":str(exc)})
+
+    def do_POST(self):
+        if self.path!="/api/action": return self.reply(404,{})
+        if self.headers.get("Content-Type","").split(";")[0]!="application/json": return self.reply(415,{})
+        try:
+            length=int(self.headers.get("Content-Length",0))
+            if not 0<length<=16384: raise ValueError("请求大小无效")
+            b=json.loads(self.rfile.read(length))
+            mode=b["mode"]
+            if mode not in ("lab","auto","history","sim"): raise ValueError("模式无效")
+            with closing(sqlite3.connect(DB,timeout=8)) as db, db:
+                db.execute("begin immediate")
+                s=unpack(db.execute("select state from session where mode=?",(mode,)).fetchone()[0])
+                if s["rev"]!=b.get("rev"): return self.reply(409,{"error":"市场已更新，请核对新盘口再提交"})
+                act(db,s,b)
+                s["rev"]+=1
+                db.execute("update session set state=? where mode=?",(pack(s),mode))
+            self.reply(200,state_view(s))
+        except (TypeError,ValueError,KeyError,AttributeError) as exc: self.reply(422,{"error":str(exc)})
+
+    def log_message(self,*args):
+        pass
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--port",type=int,default=8765)
+    args=parser.parse_args()
+    if not WORKBOOK.exists(): sys.exit("请先运行 python src/prepare_history.py 生成工行历史底表")
+    initialize()
+    print(f"金三角交易系统  http://127.0.0.1:{args.port}",flush=True)
+    ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()
