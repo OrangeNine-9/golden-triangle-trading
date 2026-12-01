@@ -521,6 +521,44 @@ class TradingTests(unittest.TestCase):
                     run.act(db,future,dict(action="account",name="独立账户"))
 
 
+    def test_full_sample_export_matches_workbook_through_last_millisecond(self):
+        import csv
+        import io
+        from decimal import Decimal
+        from openpyxl import load_workbook
+        from src import tick_detail
+
+        workbook = load_workbook(run.WORKBOOK, read_only=True, data_only=True)
+        try:
+            source = sorted(list(workbook["逐笔成交样本"].values)[1:], key=lambda row: (row[1], int(row[8])))
+        finally:
+            workbook.close()
+        bars, ticks, _ = run.historical()
+        day = next(b for b in bars if b["date"] == replay.SAMPLE)
+        session = m.initial("history", day["date"], day["prev"])
+        session["room"] = "history"
+        frames = replay.frames(day, ticks)
+        run.advance(session, frames, m.CLOSE)
+        self.assertEqual(len(session["public"]), sum(row[1] <= "15:00:00.000" for row in source))
+        self.assertLess(len(session["public"]), len(source))
+        run.advance(session, frames, run.market_end(session))
+        export = tick_detail.page(session, {"format": ["csv"]}, run.sample_ordered(), [])
+        rows = list(csv.DictReader(io.StringIO(export.decode("utf-8-sig"))))
+        self.assertEqual(len(rows), len(source))
+        volume, amount = 0, Decimal(0)
+        for index, (row, expected) in enumerate(zip(reversed(rows), source), 1):
+            volume += expected[3]
+            amount += Decimal(str(expected[4]))
+            self.assertEqual(
+                (row["交易日"], row["成交时间"], Decimal(row["成交价(元)"]), int(row["成交量(股)"]),
+                 Decimal(row["成交额(元)"]), row["买方委托号"], row["卖方委托号"], row["方向标志"],
+                 row["成交序号"], row["通道"], row["原报送时间"], row["原成交时间"]),
+                (*expected[:2], Decimal(str(expected[2])), expected[3], Decimal(str(expected[4])),
+                 *map(str, expected[5:12])), f"原表第 {index} 笔"
+            )
+            self.assertEqual((int(row["场内次序"]), int(row["累计成交量(股)"]), Decimal(row["累计成交额(元)"])),
+                             (index, volume, amount), f"累计至第 {index} 笔")
+
     def test_tick_details_reveal_only_released_trades(self):
         import csv, io
         from src import tick_detail
