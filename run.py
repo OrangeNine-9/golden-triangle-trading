@@ -95,10 +95,20 @@ def start_day(db,s,style):
     if frames: advance(s,frames,m.START)
 
 
+def market_end(s):
+    if s["mode"] != "history":
+        return m.END
+    if s["day"] == replay.SAMPLE:
+        # The closing prints in the sample arrive a fraction of a second after 15:00.
+        return max(m.CLOSE, replay.clock(sample_ordered()[-1][0]))
+    return m.CLOSE
+
+
 def advance(s,frames,target):
     if s["mode"]!="history": return m.advance(s,frames,target)
     if type(target) not in (int,float) or not s["t"]<=target<=m.END:
         raise ValueError("时钟只允许向前")
+    target=max(s["t"],min(target,market_end(s)))
     while s["cursor"]<len(frames) and frames[s["cursor"]][0]<=target:
         f=frames[s["cursor"]]; s["cursor"]+=1; replay.consume(s,f)
     s["t"]=target
@@ -140,6 +150,12 @@ def state_view(s):
     lab=s["mode"]=="lab"
     v["accounts"]=[m.holdings(s,i) for i in range(len(s["accounts"]))]
     v["orders"]=s["orders"][-250:][::-1]
+    recent={}
+    if not lab:
+        for order in reversed(s["orders"]):
+            group=recent.setdefault(order["who"],[])
+            if len(group)<3: group.append(order)
+    v["recentByAccount"]=recent
     v["trades"]=s["trades"][-250:][::-1]; v["ledger"]=s["ledger"][-250:][::-1]
     active=list(m.active_orders(s))
     v["working"]=[dict(o, reserve=m.reserved(o,lab)) for o in reversed(active)]
@@ -158,7 +174,10 @@ def state_view(s):
     v["printCount"]=len(s["public"])
     v["source"]=("真实逐笔 · 模拟盘口" if s["day"]==replay.SAMPLE else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
     v["lastDay"]=historical()[0][-1]["date"]
+    v["marketEnd"]=market_end(s)
     v["phase"]="连续竞价" if lab else m.phase(s["t"])
+    if s["mode"]=="history" and s["closed"] is not None:
+        v["phase"]="已收盘"
     v["news"]=day_news(s)
     return v
 
@@ -407,6 +426,15 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path=="/api/archive":
                     row=db.execute("select archive from day where mode=? and date=?",(s.get("room",mode),q.get("date",[""])[0])).fetchone()
                     if row and row[0]: return self.reply(200,unpack(row[0]))
+                if url.path=="/api/order":
+                    ident=int(q.get("id",["0"])[0])
+                    order=next((o for o in reversed(s["orders"]) if o["id"]==ident),None)
+                    if (not order or q.get("scene")!=[s["room"]] or q.get("date")!=[order["day"]]
+                            or q.get("owner")!=[s["accounts"][order["who"]]["name"]]):
+                        return self.reply(404,{"error":"这笔委托已不在当前场次，请重新打开委托列表"})
+                    return self.reply(200,dict(order=order,reserve=m.reserved(order,s["mode"]=="lab"),
+                        trades=[r for r in s["trades"] if r["id"]==ident],
+                        ledger=[r for r in s["ledger"] if r["id"]==ident]))
                 if url.path=="/api/records":
                     key=q.get("type",["orders"])[0]
                     if key not in ("orders","trades","ledger"): raise ValueError("流水类型无效")

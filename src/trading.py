@@ -209,11 +209,17 @@ def background_flow(s,side,p,n,ident,kind,auction_price=None):
     opp=SELL if side==BUY else BUY
     rows=[b for b in s["book"].values() if b["side"]==opp and b["kind"]==kind and b["avail"]]
     rows+= [o for o in active_orders(s) if o["side"]==opp and o["kind"]==kind]
-    for row in ordered(rows,opp):
+    # Closing-price limits determine eligibility. Eligible orders queue by receipt time.
+    if kind=="收盘定价":
+        rows=sorted((r for r in rows if crosses(side,p,r["p"])),key=lambda r:r["seq"])
+    else:
+        rows=ordered(rows,opp)
+    for row in rows:
         if not n or not crosses(side,p,row["p"]): break
         if "who" in row:
             q=min(row["left"],n)
-            fill(s,row,auction_price or row["p"],q,ident)
+            execution_price = s["closed"] if kind=="收盘定价" else auction_price or row["p"]
+            fill(s,row,execution_price,q,ident)
         else:
             q=min(row["avail"],row["n"],n)
             row["avail"]-=q

@@ -55,6 +55,44 @@ class TradingTests(unittest.TestCase):
         self.assertEqual(first[1][0]["p"], 898)
         self.assertTrue(all(t["fees"] == [0,0,0] for t in first[1]))
 
+    def test_fixed_close_price_fifo_and_fees(self):
+        s=m.initial("sim","2026-12-02",900)
+        s["accounts"].append(m.account("second",10000000,1000,900))
+        s["t"],s["closed"]=m.CLOSE,900
+        def queue(who,side,limit,qty):
+            m.submit(s,dict(who=who,side=side,price=limit,qty=qty,kind="收盘定价"))
+        queue(0,m.BUY,"9.01",200)
+        queue(1,m.BUY,"9.09",100)
+        queue(1,m.SELL,"8.95",300)
+        s["t"]=m.AFTER
+        m.background_flow(s,m.SELL,900,100,"offer1","收盘定价")
+        m.background_flow(s,m.SELL,900,200,"offer2","收盘定价")
+        m.background_flow(s,m.BUY,900,100,"bid1","收盘定价")
+        self.assertEqual([(t["id"],t["p"],t["n"]) for t in s["trades"]],
+                         [(1,900,100),(1,900,100),(2,900,100),(3,900,100)])
+        self.assertEqual(s["orders"][0]["fees"],m.fees(900*200,m.BUY,False))
+        self.assertEqual(s["orders"][2]["fees"],m.fees(900*100,m.SELL,False))
+        self.assertEqual(m.holdings(s,1)["stockLocked"],200)
+        m.cancel(s,s["orders"][2])
+        self.assertEqual(m.holdings(s,1)["stockLocked"],0)
+        self.assertEqual(m.holdings(s,0)["free"],10000000-180000-sum(s["orders"][0]["fees"]))
+        for who in (0,1):
+            a=m.holdings(s,who)
+            self.assertEqual(a["profit"],a["realized"]+a["floating"])
+
+    def test_history_stops_after_last_published_print(self):
+        bars,ticks,_=run.historical()
+        for bar in [next(b for b in bars if b["date"]==replay.SAMPLE),bars[-1]]:
+            s=m.initial("history",bar["date"],bar["prev"])
+            tape=replay.frames(bar,ticks)
+            run.advance(s,tape,m.END)
+            snapshot=run.state_view(s)
+            self.assertEqual(snapshot["phase"],"已收盘")
+            self.assertEqual(s["t"],run.market_end(s))
+            self.assertEqual(len(s["public"]),sum(f[1]=="print" for f in tape))
+            self.assertFalse(s["book"])
+            self.assertFalse(list(m.active_orders(s)))
+
     def test_user_trades_preserve_future_prints(self):
         tape = m.tape(42, 907, "震荡")
         idle = m.initial("sim", "2026-12-02", 907)
@@ -69,6 +107,26 @@ class TradingTests(unittest.TestCase):
         self.assertEqual(m.bar(active), m.bar(idle))
         with self.assertRaises(ValueError):
             m.advance(active, tape, m.CONT)
+
+    def test_clock_jump_and_event_steps_settle_identically(self):
+        bars,ticks,_=run.historical()
+        bar=next(b for b in bars if b["date"]==replay.SAMPLE)
+        fixtures=[
+            ("sim","2026-12-02",907,m.tape(12,907,"上涨")),
+            ("history",bar["date"],bar["prev"],replay.frames(bar,ticks)),
+        ]
+        for mode,day,prev,frames in fixtures:
+            with self.subTest(mode=mode):
+                jump=m.initial(mode,day,prev)
+                run.advance(jump,frames,m.START)
+                m.submit(jump,dict(who=0,side=m.BUY,price=(prev+5)/100,qty=400))
+                stepped=copy.deepcopy(jump)
+                run.advance(jump,frames,m.END)
+                for t in dict.fromkeys(f[0] for f in frames if f[0]>m.START):
+                    run.advance(stepped,frames,t)
+                self.assertTrue(jump["trades"])
+                self.assertEqual(stepped,jump)
+                self.assertEqual(m.holdings(stepped,0),m.holdings(jump,0))
 
     def test_historical_prints_and_daily_constraints(self):
         bars, ticks, _ = run.historical()
