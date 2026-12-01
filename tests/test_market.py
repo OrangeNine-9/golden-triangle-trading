@@ -196,6 +196,157 @@ class TradingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.advance(active, tape, m.CONT)
 
+    def test_future_restart_restores_opening_and_isolates_other_books(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as folder, patch.object(run,"DB",Path(folder)/"market.sqlite"):
+            run.initialize()
+            test_path=run.database("test")
+            with closing(sqlite3.connect(test_path)) as test, test:
+                before=test.execute("select state from session where mode='sim'").fetchone()[0]
+            with closing(sqlite3.connect(run.DB)) as db, db:
+                s=run.unpack(db.execute("select state from session where mode='sim'").fetchone()[0])
+                def act(action,**data): run.act(db,s,dict(action=action,**data))
+                def quotes(side):
+                    return [r["p"] for r in s["book"].values() if r["side"]==side and r["avail"]]
+                act("account",name="隔夜持仓")
+                act("advance",target=m.CONT)
+                act("submit",orders=[dict(who=0,side="B",price=min(quotes("S"))/100,qty=200)])
+                act("next",style="震荡")
+                first=copy.deepcopy(s)
+                expected=s["accounts"][0].copy()
+                self.assertEqual((expected["shares"],expected["today"]),(200,0))
+                previous_archive=db.execute("select archive from day where mode='sim' and date=?",(s["archives"][-1]["date"],)).fetchone()[0]
+                old_tape=run.read_tape(db,s)
+                def path(frames):
+                    idle=m.initial("sim",s["day"],s["prev"]);m.advance(idle,frames,m.END)
+                    return {int(t)//60:p for t,p,_,_ in idle["public"]}
+                act("account",name="盘中新户")
+                act("advance",target=m.CONT)
+                act("submit",orders=[dict(who=0,side="S",price=max(quotes("B"))/100,qty=100)])
+                act("submit",orders=[dict(who=1,side="B",price=min(quotes("S"))/100,qty=100)])
+                act("close_account",who=0,confirmName="隔夜持仓")
+                act("close_account",who=1,confirmName="盘中新户")
+                self.assertEqual(db.execute("select count(*) from closed_account where system='sim'").fetchone()[0],2)
+                s.pop("openingAccounts")  # Restore an existing pre-upgrade session from its prior close.
+                act("restart_day",day=s["day"],round=1,style="震荡")
+                self.assertNotEqual(path(old_tape),path(run.read_tape(db,s)))
+                for k in ("day","prev","accounts","archives","orders","trades","ledger"):
+                    self.assertEqual(s[k],first[k],k)
+                self.assertEqual((s["t"],s["dayRound"],s["public"],s["closed"]),(m.START,2,[],None))
+                self.assertEqual(m.holdings(s,0)["sellable"],200)
+                self.assertEqual(db.execute("select count(*) from closed_account where system='sim'").fetchone()[0],0)
+                self.assertEqual(db.execute("select archive from day where mode='sim' and date=?",(s["archives"][-1]["date"],)).fetchone()[0],previous_archive)
+                self.assertEqual(db.execute("select name from account_name").fetchall(),[("隔夜持仓",)])
+                with self.assertRaises(ValueError): act("restart_day",day=s["day"],round=1)
+                act("account",name="盘中新户")
+                act("restart_day",day=s["day"],round=2)
+                self.assertEqual(s["accounts"],[expected])
+                self.assertNotIn("openingAccounts",run.state_view(s))
+                self.assertTrue(all(c["errors"]==0 for c in run.reconcile.report(s,frames=run.read_tape(db,s))["checks"]))
+            with closing(sqlite3.connect(test_path)) as test:
+                self.assertEqual(test.execute("select state from session where mode='sim'").fetchone()[0],before)
+
+    def test_reusable_ledgers_backup_and_scoped_cleanup(self):
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+
+        with TemporaryDirectory() as folder, patch.object(run,"DB",Path(folder)/"market.sqlite"):
+            run.initialize()
+            with ThreadingHTTPServer(("127.0.0.1",0),run.Handler) as server:
+                worker=threading.Thread(target=server.serve_forever,daemon=True)
+                worker.start()
+                def request(path,data=None):
+                    url=f"http://127.0.0.1:{server.server_port}/api/"+path
+                    payload=json.dumps(data).encode() if data is not None else None
+                    try:
+                        with urlopen(Request(url,payload,{"Content-Type":"application/json"}),timeout=10) as res:
+                            raw=res.read()
+                            return res.status,(raw if path.startswith("backup") else json.loads(raw))
+                    except HTTPError as err:
+                        with err: return err.code,json.load(err)
+
+                def inventory(book):
+                    return request("storage?workspace="+book)[1]
+                def act(book,mode,action,**kw):
+                    rev=inventory(book)[mode]["rev"]
+                    result=request("action",dict(workspace=book,mode=mode,rev=rev,action=action,**kw))
+                    self.assertEqual(result[0],200,result)
+                def clear(book,mode,scope,counts):
+                    keys=[mode] if scope=="mode" else counts.keys()
+                    return request("clear",dict(workspace=book,mode=mode,scope=scope,confirm=True,
+                                                revisions={key:counts[key]["rev"] for key in keys}))[0]
+                try:
+                    for book in ("main","test"):
+                        act(book,"sim","account",name="同名账户")
+                    act("main","history","account",name="历史原场")
+                    act("main","history","choose",date="2020-08-14")
+                    act("main","history","account",name="历史新场")
+                    act("main","history","close_account",who=0,confirmName="历史新场")
+                    before=inventory("main")
+                    self.assertEqual([before["history"][k] for k in ("accounts","closed","saved")],[2,1,1])
+                    practice=inventory("test")
+                    self.assertEqual(clear("main","history","all",before),422)
+                    self.assertEqual(inventory("main"),before)
+                    status,backup=request("backup?workspace=main")
+                    self.assertEqual(status,200)
+                    with closing(sqlite3.connect(":memory:")) as copy_db:
+                        copy_db.deserialize(backup)
+                        self.assertEqual(copy_db.execute("pragma integrity_check").fetchone(),("ok",))
+                        self.assertEqual(run.storage.inventory(copy_db,run.unpack),before)
+                    self.assertEqual(clear("main","history","mode",before),200)
+                    after=inventory("main")
+                    self.assertEqual([after["history"][k] for k in ("accounts","orders","closed","saved","days")],
+                                     [0,0,0,0,1])
+                    for other in ("lab","auto","sim"): self.assertEqual(before[other],after[other])
+                    self.assertEqual(inventory("test"),practice)
+                    act("main","history","account",name="历史原场")
+                    act("main","history","account",name="历史新场")
+                    act("test","lab","account",names=["手动资金","手动持仓"])
+                    act("test","lab","close_account",who=0,pair=True,confirmName="手动资金")
+                    act("test","auto","auto_seed",seed=71)
+                    act("test","auto","auto_step")
+                    latest=inventory("test")
+                    self.assertEqual(latest["lab"]["closed"],2)
+                    self.assertEqual(clear("test","sim","all",practice),409)
+                    self.assertEqual(inventory("test"),latest)
+                    formal=inventory("main")
+                    self.assertEqual(clear("test","sim","all",latest),200)
+                    for key,row in inventory("test").items():
+                        self.assertEqual([row[k] for k in ("accounts","orders","closed","saved","days")],
+                                         [0,0,0,0,1],key)
+                        self.assertGreater(row["rev"],latest[key]["rev"])
+                    self.assertEqual(inventory("main"),formal)
+                    with closing(sqlite3.connect(run.database("test"))) as db:
+                        self.assertEqual(db.execute("select count(*) from account_name").fetchone(),(0,))
+                    act("test","lab","account",names=["手动资金","手动持仓"])
+                    run.initialize(run.database("test"))
+                    self.assertEqual(inventory("test")["lab"]["accounts"],2)
+                finally:
+                    server.shutdown()
+                    worker.join()
+
+    def test_news_releases_only_as_market_clock_advances(self):
+        for mode,start in [("lab",m.CONT),("history",m.START),("sim",m.START)]:
+            s=m.initial(mode,"2026-12-02",900)
+            self.assertEqual(run.day_news(s),[])
+            s["t"]=start+59
+            self.assertEqual(run.day_news(s),[])
+            s["t"]+=1
+            events=run.day_news(s)
+            self.assertEqual([e[0] for e in events],[start+60])
+            self.assertEqual(run.day_news(s),events)
+            s["t"]=47000
+            self.assertTrue(all(e[0]<=s["t"] for e in run.day_news(s)))
+            self.assertEqual(run.day_news(s)[-1][0],47000)
+
     def test_clock_jump_and_event_steps_settle_identically(self):
         bars,ticks,_=run.historical()
         bar=next(b for b in bars if b["date"]==replay.SAMPLE)

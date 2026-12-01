@@ -20,25 +20,31 @@ const applyChartHeight=()=>document.documentElement.style.setProperty("--chart-h
 applyChartHeight();
 let startReal=0,startMarket=0,viewBars=[],chartPositions=[],chartIndex=null;
 const room=()=>auto?"auto":mode;
-const api=(name,extra="")=>`/api/${name}?mode=${room()}${extra}`;
+const workspace=new URL(location.href).searchParams.get("workspace")||"main";
+const isTest=workspace==="test",storagePrefix=isTest?"test/":"";
+const bookName=isTest?"测试账本":"正式账本";
+const modeNames={lab:"双账户手动",auto:"随机演示",history:"历史交易",sim:"未来行情"};
+const api=(name,extra="",scope=room())=>`/api/${name}?mode=${scope}&workspace=${encodeURIComponent(workspace)}${extra}`;
 async function get(url){const r=await fetch(url);if(!r.ok) throw Error("读取失败");return r.json()}
 function notice(msg,err=false){$("notice").textContent=msg;$("notice").className=err?"error":""}
-function stop(){playing=false;clearTimeout(autoTimer);autoTimer=null;if($("autoPlay"))$("autoPlay").textContent="▶ 连续播放";if($("play"))$("play").textContent="▶ 播放"}
+function stop(){playing=false;$("newsTicker").getAnimations().forEach(a=>a.cancel());clearTimeout(autoTimer);autoTimer=null;if($("autoPlay"))$("autoPlay").textContent="▶ 连续播放";if($("play"))$("play").textContent="▶ 播放"}
 function resetTimer(){startReal=performance.now();startMarket=s.t}
 function selectAccount(index){
  who=index??0;
  const a=s.accounts[who];
- if(a?.registered&&!a.closed)sessionStorage.setItem("tradingAccount/"+s.room,a.name)
+ if(a?.registered&&!a.closed)sessionStorage.setItem(storagePrefix+"tradingAccount/"+s.room,a.name)
 }
 function restoreAccount(){
- const name=sessionStorage.getItem("tradingAccount/"+s.room),active=registered();
+ const name=sessionStorage.getItem(storagePrefix+"tradingAccount/"+s.room),active=registered();
  selectAccount(active.find(i=>s.accounts[i].name===name)??active[0])
 }
 async function applyState(data,rebuild=false){
  const sceneChanged=s.day!==data.day||s.room!==data.room;
- const accountsChanged=rebuild||sceneChanged||s.accounts.length!==data.accounts.length;
+ const newRound=(s.dayRound||1)!==(data.dayRound||1);
+ const accountsChanged=rebuild||sceneChanged||newRound||s.accounts.length!==data.accounts.length;
  s=data;
  if(sceneChanged){bars=[];chartIndex=null;followFirstTrade=false}
+ if(newRound){stop();chartIndex=null;period="line";followFirstTrade=false}
  if(followFirstTrade&&s.printCount){period="line";followFirstTrade=false}
  if(accountsChanged){restoreAccount();setup()}
  render();
@@ -49,7 +55,7 @@ async function action(body){
  if(busy){notice("正在处理上一项操作，请稍候。",true);return false}
  busy=true;
  try{
-  const r=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,mode:room(),rev:s.rev})});
+  const r=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,workspace,mode:room(),rev:s.rev})});
   const data=await r.json();
   if(!r.ok){
    if(r.status===409){stop();await applyState(await get(api("state")),true)}
@@ -65,12 +71,12 @@ async function load(next,demo=false,freshDemo=false){
  const scope=demo?"auto":next;
  busy=true;
  try{
-  let [state,h]=await Promise.all([get("/api/state?mode="+scope),get("/api/history?mode="+scope)]);
+  let [state,h]=await Promise.all([get(api("state","",scope)),get(api("history","",scope))]);
   if(demo&&(freshDemo||!state.accounts.every(a=>a.systemOwned))){
-   const response=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"auto",rev:state.rev,action:"auto_seed",seed:state.demo.seed})});
+   const response=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspace,mode:"auto",rev:state.rev,action:"auto_seed",seed:state.demo.seed})});
    const newState=await response.json();if(!response.ok)throw Error(newState.error||"演示开户失败");state=newState
   }
-  mode=next;auto=demo;s=state;bars=h;restoreAccount();sessionStorage.setItem("tradingMode",scope);
+  mode=next;auto=demo;s=state;bars=h;restoreAccount();sessionStorage.setItem(storagePrefix+"tradingMode",scope);
   const address=new URL(location.href);address.searchParams.set("mode",scope);history.replaceState(null,"",address);
   followFirstTrade=!auto&&!s.printCount;period=followFirstTrade?"day":"line";chartIndex=null;setup();render();notice("")
  }catch(e){notice(e.message,true)}finally{busy=false}
@@ -189,13 +195,14 @@ function setup(){
  }
  }
  if(!lab){
- $("clockPanel").innerHTML=`<strong id="clock"></strong><button id="play">▶ 播放</button><button id="step">下一事件</button><label>倍速 <select id="speed">${Array.from({length:60},(_,i)=>`<option value="${i+1}" ${speed===i+1?"selected":""}>1:${i+1}</option>`).join("")}</select></label><input id="seek" type="range" step="any" min="33300" max="${s.marketEnd}" aria-label="仅向前快进"><span id="seekTime"></span>${mode==="sim"?'<select id="style" aria-label="下一个交易日风格"><option>随机</option><option>上涨</option><option>下跌</option><option>震荡</option></select>':'<button id="pick">选择交易日</button>'}<button id="next">下一交易日 →</button>`;
+ $("clockPanel").innerHTML=`<strong id="clock"></strong><button id="play">▶ 播放</button><button id="step">下一事件</button><label>倍速 <select id="speed">${Array.from({length:60},(_,i)=>`<option value="${i+1}" ${speed===i+1?"selected":""}>1:${i+1}</option>`).join("")}</select></label><input id="seek" type="range" step="any" min="33300" max="${s.marketEnd}" aria-label="仅向前快进"><span id="seekTime"></span>${mode==="sim"?'<select id="style" aria-label="下一个交易日风格"><option>随机</option><option>上涨</option><option>下跌</option><option>震荡</option></select><button id="restartDay">重开当日</button>':'<button id="pick">选择交易日</button>'}<button id="next">下一交易日 →</button>`;
  $("play").onclick=()=>{if(playing){stop();return}playing=true;resetTimer();$("play").textContent="❚❚ 暂停"};$("speed").onchange=e=>{speed=Number(e.target.value);resetTimer()};
  $("step").onclick=()=>{stop();action({action:"step"})};$("next").onclick=nextDay;
  $("seek").oninput=e=>{draggingSeek=true;$("seekTime").textContent=time(+e.target.value)};
  $("seek").onchange=async e=>{const value=+e.target.value,target=value>=s.marketEnd?s.marketEnd:Math.floor(value);draggingSeek=false;stop();if(target<s.t){notice("时钟只能向前。",true);render();return}await action({action:"advance",target});render()};
  $("seek").onblur=()=>{if(draggingSeek){draggingSeek=false;render()}};
  if($("pick"))$("pick").onclick=pickHistory;
+ if($("restartDay"))$("restartDay").onclick=confirmRestart;
  }
  if(!registered().length){
   $("form").innerHTML='<div class="open-gate"><p>开户后即可提交委托。</p><button class="primary" id="openGate">立即开户</button></div>';
@@ -208,12 +215,26 @@ async function previewOrders(orders){
  if(busy||room()!==scope||s.room!==scene||s.day!==day){notice("请在当前场次重新试算。",true);return}
  const button=$("preview"),revision=s.rev,asOf=s.t;button.disabled=true;
  try{
-  const response=await fetch("/api/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",orders,mode:scope,rev:revision})}),data=await response.json();
+  const response=await fetch("/api/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",orders,workspace,mode:scope,rev:revision})}),data=await response.json();
   if(scope!==room()||s.room!==scene||s.day!==day||s.rev!==revision)return;
   if(!response.ok)throw Error(data.error||"试算失败");
   const rows=data.orders.map(o=>{const filled=o.n-o.left;return [escape(s.accounts[o.who].name),sideLabel(o.side),fmt(o.p),filled,o.left,filled?fmt(o.gross/filled,3):"—",fmt(o.fees.reduce((a,b)=>a+b,0)),o.side==="B"?fmt(o.reserve[0])+" 元":o.reserve[1]+" 股"]});
   modal("委托试算",`<p>${day} · ${time(asOf)} 的盘口。正式提交时按届时盘口重新撮合。</p>`+table(["账户","方向","限价","预计成交（股）","待成（股）","成交均价","本次费用（元）","余单冻结"],rows)+"<h3>试算后账户</h3>"+table(["账户","可用资金","冻结资金","持股","可卖","冻结股数"],data.accounts.map(a=>[escape(a.name),fmt(a.free),fmt(a.locked),a.shares,a.sellable,a.stockLocked])))
  }catch(e){modal("委托试算","<p>"+escape(e.message)+"</p>")}finally{button.disabled=false}
+}
+async function confirmRestart(){
+ stop();if(playbackRequest)await playbackRequest;
+ if(busy||mode!=="sim")return;
+ const day=s.day,round=s.dayRound||1;
+ modal("重开当日",`<div class="dialog-form"><p><strong>${day} · 第 ${round} 轮 → 第 ${round+1} 轮</strong></p><p>回到当日 09:15 开盘集合竞价起点，重新生成分时走势。所有未来账户恢复到日初的资金、持仓和可卖数量。</p><p>本轮当天的委托、成交、费用和盈亏一并撤回；当天新开的账户撤回，当天销户的原有账户恢复。此前交易日的结算保留。</p><label>新一轮行情风格<select id="restartStyle"><option>随机</option><option>上涨</option><option>下跌</option><option>震荡</option></select></label><div class="inline"><button id="keepDay">保留当前进度</button><button class="primary" id="confirmRestart">确认重开当日</button></div><p id="restartResult" role="status"></p></div>`);
+ $("restartStyle").value=s.style;
+ $("keepDay").onclick=()=>$("drawer").close();
+ $("confirmRestart").onclick=async e=>{
+  const button=e.currentTarget;button.disabled=true;
+  if(await action({action:"restart_day",day,round,style:$("restartStyle").value})){
+   $("drawer").close();notice(`${s.day} 第 ${s.dayRound} 轮已回到 09:15，日初账户已恢复。`)
+  }else{$("restartResult").textContent=$("notice").textContent;button.disabled=s.day!==day||(s.dayRound||1)!==round}
+ }
 }
 function nextDay(){stop();modal("进入下一交易日",`<p>完成本日剩余撮合，未成余单到期。账户持仓和盈亏结转，当日买入股份转为可卖。</p><button id="goNext" class="primary">结算并进入下一日</button><p id="nextmsg"></p>`);$("goNext").onclick=async()=>{if(await action({action:"next",style:$("style")?.value||"随机"})){$("drawer").close();notice("上日已归档，持仓已结转。")}else $("nextmsg").textContent=$("notice").textContent}}
 setInterval(async()=>{if(!playing||auto||busy||!s)return;const t=Math.min(s.marketEnd,Math.floor(startMarket+(performance.now()-startReal)*speed/1000));if(t>s.t){playbackRequest=action({action:"advance",target:t});try{await playbackRequest}finally{playbackRequest=null}}if(s.t>=s.marketEnd)stop()},650);
@@ -266,7 +287,7 @@ function render(){
  $("last").textContent=fmt(mark);$("last").className=colour;
  $("change").textContent=s.last?`${mark>=s.prev?"+":""}${fmt(mark-s.prev)} · ${mark>=s.prev?"+":""}${pct(mark,s.prev)}`:"参考价 · 待首笔成交";$("change").className=colour;
  $("metrics").innerHTML=quoteMetrics().map(([name,value])=>dl(name,value)).join("");
- $("date").textContent=s.day;$("phase").textContent=auto?`${s.phase} · ${time(s.t)}`:s.phase;
+ $("date").textContent=s.day;$("phase").textContent=mode==="lab"?`${s.phase} · ${time(s.t)}`:s.phase+(mode==="sim"&&s.dayRound>1?` · 第 ${s.dayRound} 轮`:"");
  if(mode!=="lab"){$("clock").textContent=time(Math.min(s.t,s.marketEnd));$("play").disabled=$("step").disabled=$("seek").disabled=s.phase==="已收盘";if(!draggingSeek){$("seek").value=s.t;$("seekTime").textContent=time(Math.min(s.t,s.marketEnd))}$("next").disabled=mode==="history"&&s.day>=s.lastDay}
  $("assets").innerHTML=registered().map(i=>{const a=s.accounts[i];return `<article class="account"><header><strong>${escape(a.name)}</strong><span>总盈亏 <em class="${sign(a.profit)}">${a.profit>=0?"+":""}${fmt(a.profit)}</em></span></header><dl>${dl("总资产",fmt(a.equity))}${dl("可用资金",fmt(a.free))}${dl("持仓 / 可卖（股）",`${a.shares} / ${a.sellable}`)}</dl><div class="accountfoot"><span class="${a.locked||a.stockLocked?"held":"muted"}">冻结 ${fmt(a.locked)} 元 · ${a.stockLocked} 股</span><button class="link acctDetail" data-i="${i}">持仓明细 ↗</button></div></article>`}).join("")||'<p class="empty-account">当前模式尚未开户</p>';
  document.querySelectorAll(".acctDetail").forEach(el=>el.onclick=()=>{const a=s.accounts[+el.dataset.i];modal(a.name,table(["项目","金额 / 数量"],[["初始净值",fmt(a.initial)],["现金余额",fmt(a.cash)],["可用现金",fmt(a.free)],["冻结现金",fmt(a.locked)],["累计已实现盈亏",fmt(a.realized)],["浮动盈亏",fmt(a.floating)],["持仓均价（含买入费用）",a.shares?fmt(a.cost/a.shares,4):"—"],["今日买入（股）",a.today],["冻结股份（股）",a.stockLocked],["累计收益率",((a.profit/a.initial)*100).toFixed(3)+"%"]]))});
@@ -492,7 +513,7 @@ $("matchReplay").onclick=async()=>{
  async function show(index){
   const request=++serial;
   try{
-   const response=await fetch(`/api/match?mode=${bookSide}&rev=${rev}&index=${index}`),m=await response.json();
+   const response=await fetch(api("match",`&rev=${rev}&index=${index}`,bookSide)),m=await response.json();
    if(request!==serial)return;if(!response.ok)throw Error(m.error);
    const card=(leg,title)=>`<article class="match-leg"><small>${title} · ${time(leg.entered)}</small><h3>${sideLabel(leg.side)} #${leg.id} <span>${escape(leg.name)}</span></h3><p>限价 <b>${fmt(leg.limit)}</b> 元</p><p>本笔成交前 ${leg.before.toLocaleString()} 股，成交后余 <b>${leg.after.toLocaleString()}</b> 股</p></article>`;
    const reason=m.taker.side==="B"?"买入限价达到在簿卖价":"卖出限价低于或等于在簿买价";
@@ -571,7 +592,7 @@ function marketTape(){
  const direction=v=>({B:"主动买入",S:"主动卖出",N:"未分类"}[v]||"未分类");
  async function show(offset){
   const request=++serial;
-  const params=new URLSearchParams({mode:"history",date:day,scene,cut,offset,...filters});
+  const params=new URLSearchParams({workspace,mode:"history",date:day,scene,cut,offset,...filters});
   try{
    const response=await fetch("/api/ticks?"+params),data=await response.json();if(request!==serial)return;
    if(!response.ok)throw Error(data.error||"逐笔读取失败");
@@ -611,33 +632,62 @@ $("facts").onclick=()=>{
  modal("工商银行 · 行情指标",table(["指标","数值"],rows)+
   '<p class="note">均价为累计成交额除以股数。振幅以昨日参考收盘价为基准。换手率按流通 A 股计算。总市值按 A 股价格乘全部普通股股本估算。市值和市盈率盘前按参考价估算，盘中随最新成交价更新。</p>');
 };
-$("rules").onclick=()=>modal("本场交易规则",mode==="lab"?`<p>A 初始有 100,000 元；B 初始有 10,000 股工行。开局参考价 9.00 元，B 的初始净值 90,000 元。盈亏各自相对期初净值计算。</p><p>双边报价按你选的顺序入簿。买价达到卖价时，排在簿中的对手报价定价；同价先来先成，余量可撤。费用为零，买入当日计入持仓，下一交易日转为可卖。</p><p>进入随机演示会创建两只系统账户。开始新一轮会删除上一轮的演示账本。随机演示每步自动提交或撤销一张单。每 40 步结算一个演示日，第 41 步起结转可卖股份。相同种子从头开始可重现整个交易过程。</p>`:`<p>限价买入按 100 股整手申报，成交依对手价格和可成交量执行。买单冻结限价金额与预计费用；卖单冻结可卖股份。T+1 按交易日结转。</p><p>教学账户固定万分之 2.5 全佣，每张成交委托最低 5 元；过户费双向十万分之一，印花税卖出万分之五。各项累计到分，撤单免费。教学模式允许在任意时段即时撤回尚未成交的余量，含实盘集合竞价的禁撤时段。历史模式沿用本实验统一费率。</p>${mode==="sim"?"<p>盘后在 15:05 至 15:30 撮合收盘定价委托。买入限价须达到收盘价，卖出限价须低于或等于收盘价。符合条件的委托按申报先后排队，统一按当日收盘价成交。</p>":""}<p>时钟只向前。历史样本日使用真实逐笔，其他历史交易日从真实日线推演逐笔，盘口及账户成交均为模拟。</p>`);
+$("rules").onclick=()=>modal("本场交易规则",mode==="lab"?`<p>A 初始有 100,000 元；B 初始有 10,000 股工行。开局参考价 9.00 元，B 的初始净值 90,000 元。盈亏各自相对期初净值计算。</p><p>双边报价按你选的顺序入簿。买价达到卖价时，排在簿中的对手报价定价；同价先来先成，余量可撤。费用为零，买入当日计入持仓，下一交易日转为可卖。</p><p>进入随机演示会创建两只系统账户。开始新一轮会删除上一轮的演示账本。随机演示每步自动提交或撤销一张单。每 40 步结算一个演示日，第 41 步起结转可卖股份。相同种子从头开始可重现整个交易过程。</p>`:`<p>限价买入按 100 股整手申报，成交依对手价格和可成交量执行。买单冻结限价金额与预计费用；卖单冻结可卖股份。T+1 按交易日结转。</p><p>教学账户固定万分之 2.5 全佣，每张成交委托最低 5 元；过户费双向十万分之一，印花税卖出万分之五。各项累计到分，撤单免费。教学模式允许在任意时段即时撤回尚未成交的余量，含实盘集合竞价的禁撤时段。历史模式沿用本实验统一费率。</p>${mode==="sim"?"<p>盘后在 15:05 至 15:30 撮合收盘定价委托。买入限价须达到收盘价，卖出限价须低于或等于收盘价。符合条件的委托按申报先后排队，统一按当日收盘价成交。</p>":""}<p>单轮时钟只能向前。模拟快讯按市场时钟发布，暂停后停留在当前消息。</p>${mode==="sim"?"<p>重开当日会恢复本日开盘前的账户，撤回本轮全部当日操作，从 09:15 按新走势开始。</p>":"<p>历史样本日使用真实逐笔，其他历史交易日从真实日线推演逐笔，盘口及账户成交均为模拟。</p>"}`);
 $("audit").onclick=async()=>{const a=await get(api("sample"));modal("关于与数据",mode==="history"?`<p>本场口径：${escape(s.source)}。2020-08-13 使用工行真实逐笔；后续仅有日线的日期固定开高低收、量额，模拟盘中成交与盘口。账户成交均为模拟。资料和校验差异可在本地 Excel 查阅。</p>`:"<p>历史样本日按真实逐笔回放，其他历史日按日线推演。未来行情独立生成。详情及来源保存在同一份本地 Excel。</p>"+Object.entries(a.audit).map(([k,v])=>`<p><b>${escape(k)}</b><br>${escape(v)}</p>`).join("")+table(["真实样本时间","成交价","股数","成交序号"],a.rows.slice(0,8).map(r=>[r[0],fmt(r[1]),r[2],r[6]])))};
-let feedKey="",newsCursor=-1,newsTimer=null,nextNewsAt=0;
-function showHeadline(animate){
- const entry=s.news[newsCursor];if(!entry)return;
- $("newsTime").textContent=time(entry[0]).slice(0,5);
- $("newsMood").textContent=entry[1];$("newsMood").className=entry[1]==="偏多"?"red":entry[1]==="偏空"?"green":"muted";
- $("newsTitle").textContent=entry[2];$("newsSummary").textContent=entry[3]||"";
- if(animate&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
-  $("newsTicker").animate([{transform:"translateY(90%)",opacity:.25},{transform:"translateY(0)",opacity:1}],{duration:1250,easing:"ease-out"})
- }
-}
+let feedKey="";
 function refreshNews(){
- const key=room()+"/"+s.room+"/"+s.day;
- $("news").hidden=!s.news.length;
- if(key!==feedKey){
-  clearTimeout(newsTimer);newsTimer=null;feedKey=key;newsCursor=s.news.length-1;
-  nextNewsAt=Date.now()+6500;showHeadline(false);return
+ const entry=s.news.at(-1);
+ const key=[room(),s.room,s.day,s.dayRound||s.demo?.round||1,entry?.[0],entry?.[2]].join("/");
+ $("news").hidden=!entry;
+ if(key===feedKey)return;
+ feedKey=key;
+ $("newsTicker").getAnimations().forEach(a=>a.cancel());
+ $("newsTime").textContent=entry?time(entry[0]):"";
+ $("newsMood").textContent=entry?.[1]||"";$("newsMood").className=entry?.[1]==="偏多"?"red":entry?.[1]==="偏空"?"green":"muted";
+ $("newsTitle").textContent=entry?.[2]||"";$("newsSummary").textContent=entry?.[3]||"";
+ if(entry&&playing&&!document.hidden&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+  $("newsTicker").animate([{transform:"translateY(85%)",opacity:.3},{transform:"translateY(0)",opacity:1}],{duration:1100,easing:"ease-out"})
  }
- if(newsTimer||newsCursor>=s.news.length-1)return;
- newsTimer=setTimeout(()=>{
-  newsTimer=null;
-  if(document.hidden||$("drawer").open){nextNewsAt=Date.now()+900;refreshNews();return}
-  newsCursor++;showHeadline(true);nextNewsAt=Date.now()+6500;refreshNews()
- },Math.max(0,nextNewsAt-Date.now()))
 }
 $("news").onclick=()=>modal("当日模拟快讯",'<div class="news-list">'+[...s.news].reverse().map(n=>
- `<article><small>${time(n[0]).slice(0,5)} · ${n[1]}</small><h3>${escape(n[2])}</h3><p>${escape(n[3]||"")}</p></article>`).join("")+'</div>');
-const requestedRoom=new URL(location.href).searchParams.get("mode") || sessionStorage.getItem("tradingMode");
+ `<article><small>${time(n[0])} · ${n[1]}</small><h3>${escape(n[2])}</h3><p>${escape(n[3]||"")}</p></article>`).join("")+'</div>');
+async function manageStorage(){
+ stop();if(playbackRequest)await playbackRequest;
+ if(busy||!s)return;
+ const scopeMode=room();
+ try{
+  const info=await get(api("storage"));
+  const other=new URL(location.href);other.searchParams.set("workspace",isTest?"main":"test");other.searchParams.set("mode",scopeMode==="auto"?"lab":scopeMode);
+  const backup=`<a href="${api("backup")}" download="金三角-${bookName}-${new Date().toISOString().slice(0,10)}.sqlite">下载本账本备份</a>`;
+  function totals(keys){
+   return table(["范围","已用账户名","当前场次委托 / 成交 / 流水","交易日记录","销户存档","暂存历史场次"],keys.map(k=>[modeNames[k],info[k].accounts,[info[k].orders,info[k].trades,info[k].ledger].join(" / "),info[k].days,info[k].closed,info[k].saved]))
+  }
+  function overview(){
+   modal("数据管理 · "+bookName,`<div class="ledger-info"><p>刷新或关闭网页会保存当前进度。正式账本与测试账本各自保存账户、订单和盈亏，共用同一份工行历史行情。</p><a class="ledger-switch" href="${other.href}">进入${isTest?"正式":"测试"}账本 →</a>　${backup}</div><div class="scroll">${totals(Object.keys(modeNames))}</div><div class="ledger-actions"><button id="clearMode">清理${modeNames[scopeMode]}记录</button>${isTest?'<button id="clearTest">清空整个测试账本</button>':""}</div>`);
+   $("clearMode").onclick=()=>confirmClear("mode");
+   if($("clearTest"))$("clearTest").onclick=()=>confirmClear("all")
+  }
+  function confirmClear(scope){
+   const keys=scope==="all"?Object.keys(modeNames):[scopeMode],target=bookName+" · "+(scope==="all"?"全部模式":modeNames[scopeMode]);
+   modal("确认清理数据",`<p><strong>${target}</strong></p><div class="scroll">${totals(keys)}</div><p>确认后删除上述范围的账户、委托、成交、资金流水和场次存档，并恢复初始市场。已用名称可重新开户。</p><p>${backup}</p><div class="ledger-actions"><button id="keepRecords">保留记录</button><button class="clear-confirm" id="confirmClear">确认清理${target}</button></div><p id="clearMessage" role="status"></p>`);
+   $("keepRecords").onclick=overview;
+   $("confirmClear").onclick=async e=>{
+    const button=e.currentTarget;button.disabled=true;
+    try{
+     const revisions=Object.fromEntries(keys.map(k=>[k,info[k].rev]));
+     const r=await fetch("/api/clear",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspace,mode:scopeMode,scope,confirm:true,revisions})});
+     if(!r.ok){const d=await r.json();throw Error(d.error||"清理失败")}
+     if(scopeMode==="auto"){
+      const address=new URL(location.href);address.searchParams.set("mode","lab");location.replace(address)
+     }else location.reload()
+    }catch(err){$("clearMessage").textContent=err.message+"。返回数据管理后可重新核对。";$("keepRecords").onclick=manageStorage}
+   }
+  }
+  overview()
+ }catch(err){notice(err.message,true)}
+}
+$("workspaceMenu").classList.toggle("testing",isTest);
+$("workspaceMenu").textContent=bookName+" ▾";
+$("workspaceMenu").onclick=$("storage").onclick=manageStorage;
+const requestedRoom=new URL(location.href).searchParams.get("mode") || sessionStorage.getItem(storagePrefix+"tradingMode");
 load(["history","sim"].includes(requestedRoom)?requestedRoom:"lab",requestedRoom==="auto");

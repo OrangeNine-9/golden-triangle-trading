@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from openpyxl import load_workbook
 from src import trading as m
-from src import replay, accounts, tick_detail, reconcile
+from src import replay, accounts, tick_detail, reconcile, storage
 
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/"data"
@@ -62,30 +62,72 @@ def unpack(blob):
     return json.loads(zlib.decompress(blob))
 
 
-def initialize():
+def initialize(path=None):
     DATA.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(DB)) as db, db:
+    with closing(sqlite3.connect(path or DB,timeout=12)) as db, db:
         db.executescript("""CREATE TABLE IF NOT EXISTS session(mode TEXT PRIMARY KEY, state BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS day(mode TEXT, date TEXT, tape BLOB, archive BLOB, PRIMARY KEY(mode,date));
         CREATE TABLE IF NOT EXISTS account_name(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS closed_account(id INTEGER PRIMARY KEY, system TEXT, name TEXT, day TEXT, equity INTEGER, state BLOB);
         CREATE TABLE IF NOT EXISTS history_save(id TEXT PRIMARY KEY, start TEXT, day TEXT, names TEXT, state BLOB);""")
-        for mode in ("lab","auto","history","sim"):
+        db.execute("begin immediate")
+        for mode in storage.MODES:
             if not db.execute("select 1 from session where mode=?",(mode,)).fetchone():
-                bars=historical()[0]
-                anchor = replay.SAMPLE if mode=="history" else BASE
-                b = bars[-1] if mode=="sim" else next(b for b in bars if b["date"]==anchor)
-                s=m.initial("lab" if mode=="auto" else mode,b["date"] if mode=="history" else m.next_date(b["date"]),b["prev"] if mode=="history" else b["close"])
-                s["room"]=mode
-                if mode=="sim": s["anchorDay"]=b["date"]
-                if mode=="auto": s["demo"]={"seed":42,"index":0,"log":[]}
-                start_day(db,s,"随机")
-                db.execute("insert into session values(?,?)",(mode,pack(s)))
+                db.execute("insert into session values(?,?)",(mode,pack(new_session(db,mode))))
         accounts.migrate(db,pack,unpack)
+
+
+def new_session(db,mode):
+    bars=historical()[0]
+    anchor=replay.SAMPLE if mode=="history" else BASE
+    b=bars[-1] if mode=="sim" else next(b for b in bars if b["date"]==anchor)
+    historical_mode=mode=="history"
+    s=m.initial("lab" if mode=="auto" else mode,b["date"] if historical_mode else m.next_date(b["date"]),
+                b["prev"] if historical_mode else b["close"])
+    s["room"]=mode
+    for a in s["accounts"]: a["registered"]=False
+    if mode=="sim": s["anchorDay"]=b["date"]
+    if mode=="auto": s["demo"]={"seed":42,"index":0,"log":[]}
+    start_day(db,s,"随机")
+    return s
+
+
+@lru_cache(maxsize=4)
+def test_database(path):
+    initialize(path)
+    return path
+
+
+def database(workspace):
+    if workspace=="main": return DB
+    if workspace=="test": return test_database(DB.with_name(DB.stem+"-test.sqlite"))
+    raise ValueError("账本无效")
+
+
+def clear_records(db,body):
+    workspace,mode,scope=body.get("workspace"),body.get("mode"),body.get("scope")
+    if workspace not in ("main","test") or mode not in storage.MODES or body.get("confirm") is not True:
+        raise ValueError("请先确认目标账本与清理范围")
+    if scope=="mode": modes=(mode,)
+    elif scope=="all" and workspace=="test": modes=storage.MODES
+    else: raise ValueError("仅测试账本支持整本清空")
+    states={key:unpack(db.execute("select state from session where mode=?",(key,)).fetchone()[0]) for key in modes}
+    if body.get("revisions")!={key:s["rev"] for key,s in states.items()}:
+        return False
+    for key,s in states.items(): storage.discard_mode(db,key,s,unpack)
+    if scope=="all": db.execute("delete from account_name")
+    for key,previous in states.items():
+        fresh=new_session(db,key)
+        fresh["rev"]=previous["rev"]+1
+        db.execute("update session set state=? where mode=?",(pack(fresh),key))
+    return True
 
 
 def start_day(db,s,style):
     s["style"]=style
+    if s["mode"]=="sim":
+        s["openingAccounts"]=[dict(a,registered=a.get("registered",False)) for a in s["accounts"]]
+        s["dayRound"]=1
     frames=m.tape(secrets.randbits(64),s["prev"],style) if s["mode"]=="sim" else []
     if s["mode"]=="history":
         b=next(b for b in historical()[0] if b["date"]==s["day"])
@@ -93,6 +135,58 @@ def start_day(db,s,style):
         s["depthKey"]=None
     db.execute("insert into day(mode,date,tape) values(?,?,?)",(s.get("room",s["mode"]),s["day"],pack(frames)))
     if frames: advance(s,frames,m.START)
+
+
+def opening_accounts(db,s):
+    if "openingAccounts" in s:
+        return [a.copy() for a in s["openingAccounts"]]
+    # Older sessions have the previous close, before overnight shares become available.
+    if not s["archives"]:
+        return [dict(m.account("模拟账户 01",10000000,0,s["prev"]),registered=False)]
+    prior=s["archives"][-1]["date"]
+    row=db.execute("select archive from day where mode='sim' and date=?",(prior,)).fetchone()
+    if not row or not row[0]:
+        raise ValueError("缺少上日结算记录，无法还原当日开盘账户")
+    derived={"locked","free","sellable","stockLocked","equity","profit","floating"}
+    wallets=[]
+    for snapshot in unpack(row[0])["accounts"]:
+        a={k:v for k,v in snapshot.items() if k not in derived}
+        a["today"]=0
+        a.setdefault("registered",a["name"]!="模拟账户 01")
+        wallets.append(a)
+    return wallets
+
+
+def restart_future_day(db,s,body):
+    if body.get("day")!=s["day"] or body.get("round")!=s.get("dayRound",1):
+        raise ValueError("交易日或轮次已变更，请重新核对")
+    style=body.get("style",s["style"])
+    if style not in m.STYLES: raise ValueError("行情风格无效")
+    day=s["day"]
+    def minute_closes(frames):
+        market=m.initial("sim",day,s["prev"])
+        m.advance(market,frames,m.END)
+        return {int(t)//60:p for t,p,_,_ in market["public"]}
+    old_path=minute_closes(read_tape(db,s))
+    for _ in range(8):
+        frames=m.tape(secrets.randbits(64),s["prev"],style)
+        if minute_closes(frames)!=old_path: break
+    else:
+        raise ValueError("未生成不同的分时走势，请重新尝试")
+
+    wallets=opening_accounts(db,s)
+    old_names={a["name"].casefold() for a in s["accounts"] if a.get("registered")}
+    keep_names={a["name"].casefold() for a in wallets if a.get("registered")}
+    db.executemany("delete from account_name where name=?",[(name,) for name in old_names-keep_names])
+    db.execute("delete from closed_account where system='sim' and day=?",(day,))
+    db.execute("update day set tape=? where mode='sim' and date=?",(pack(frames),day))
+    for key in ("orders","trades","ledger"):
+        s[key]=[r for r in s[key] if r["day"]!=day]
+    # Keep the sequence high-water mark so discarded order IDs cannot target a new order.
+    s.update(accounts=wallets,openingAccounts=[a.copy() for a in wallets],
+             dayRound=s.get("dayRound",1)+1,style=style,t=m.START,cursor=0,book={},
+             last=None,closed=None,public=[],news=[],newsKey=secrets.token_hex(8))
+    advance(s,frames,m.START)
 
 
 def market_end(s):
@@ -141,12 +235,13 @@ def day_news(s):
         ("偏空","定期存款竞争升温，银行揽储成本受关注","高成本存款占比上升可能抵消部分资产端收益。"),
     ]
     rng.shuffle(items)
-    times = [m.START-1200,m.START,m.CONT+120,35000,36600,38400,40500,47000,48900,53500]
+    start=m.CONT if s["mode"]=="lab" else m.START
+    times = [start+60,start+300,35000,36600,38400,40500,47000,48900,51000,53500]
     return [[t,*item] for t,item in zip(times,items) if t<=s["t"]]
 
 
 def state_view(s):
-    v={k:value for k,value in s.items() if k not in ("book","accounts","orders","trades","ledger","newsKey","public")}
+    v={k:value for k,value in s.items() if k not in ("book","accounts","orders","trades","ledger","newsKey","public","openingAccounts")}
     lab=s["mode"]=="lab"
     v["accounts"]=[m.holdings(s,i) for i in range(len(s["accounts"]))]
     v["orders"]=s["orders"][-250:][::-1]
@@ -385,6 +480,8 @@ def act(db,s,body):
         frames=read_tape(db,s)
         target=body.get("target") if command=="advance" else (frames[s["cursor"]][0] if s["cursor"]<len(frames) else m.END)
         advance(s,frames,target)
+    elif command=="restart_day" and s["mode"]=="sim":
+        restart_future_day(db,s,body)
     elif command=="next":
         style=body.get("style","随机")
         if style not in m.STYLES: raise ValueError("行情风格无效")
@@ -426,7 +523,15 @@ class Handler(BaseHTTPRequestHandler):
                 if mode=="history": return self.reply(200,{"rows":[],"audit":{}})
                 bars,ticks,audit=historical(); offset=max(0,int(q.get("offset",[0])[0]))
                 return self.reply(200,dict(total=len(ticks),offset=offset,rows=ticks[offset:offset+35],audit=audit))
-            with closing(sqlite3.connect(DB)) as db, db:
+            path=database(q.get("workspace",["main"])[0])
+            with closing(sqlite3.connect(path,timeout=12)) as db, db:
+                if url.path=="/api/storage":
+                    db.execute("begin")
+                    return self.reply(200,storage.inventory(db,unpack))
+                if url.path=="/api/backup":
+                    with closing(sqlite3.connect(":memory:")) as backup:
+                        db.backup(backup)
+                        return self.reply(200,backup.serialize(),"application/octet-stream")
                 s=unpack(db.execute("select state from session where mode=?",(mode,)).fetchone()[0])
                 if url.path=="/api/closed":
                     ident=q.get("id",[None])[0]
@@ -484,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError) as exc: self.reply(400,{"error":str(exc)})
 
     def do_POST(self):
-        if self.path not in ("/api/action","/api/preview"): return self.reply(404,{})
+        if self.path not in ("/api/action","/api/preview","/api/clear"): return self.reply(404,{})
         preview=self.path=="/api/preview"
         if self.headers.get("Content-Type","").split(";")[0]!="application/json": return self.reply(415,{})
         try:
@@ -494,8 +599,13 @@ class Handler(BaseHTTPRequestHandler):
             mode=b["mode"]
             if mode not in ("lab","auto","history","sim"): raise ValueError("模式无效")
             if preview and b.get("action")!="submit": raise ValueError("试算仅接受委托")
-            with closing(sqlite3.connect(DB,timeout=8)) as db, db:
+            path=database(b.get("workspace","main"))
+            with closing(sqlite3.connect(path,timeout=12)) as db, db:
                 if not preview: db.execute("begin immediate")
+                if self.path=="/api/clear":
+                    if not clear_records(db,b): return self.reply(409,{"error":"数据已更新，请重新核对清理范围"})
+                    db.commit()
+                    return self.reply(200,{"cleared":True})
                 s=unpack(db.execute("select state from session where mode=?",(mode,)).fetchone()[0])
                 if s["rev"]!=b.get("rev"): return self.reply(409,{"error":"市场已更新，请核对新盘口再提交"})
                 if preview:

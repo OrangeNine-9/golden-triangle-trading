@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b355c"><title>金三角交易系统</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><div class="brand"><span class="logo" aria-hidden="true"></span>金三角交易系统</div><nav class="modes topnav" aria-label="交易模式"><button data-mode="lab" class="on">双账户交易</button><button data-mode="history">历史交易</button><button data-mode="sim">未来行情</button></nav><span class="online"><i></i> 本地交易台</span></header>
+<header><div class="brand"><span class="logo" aria-hidden="true"></span>金三角交易系统</div><nav class="modes topnav" aria-label="交易模式"><button data-mode="lab" class="on">双账户交易</button><button data-mode="history">历史交易</button><button data-mode="sim">未来行情</button></nav><button class="online workspace-menu" id="workspaceMenu" title="切换账本或管理本地数据">正式账本 ▾</button></header>
 <main>
 <section class="quote"><div class="instrument"><span class="code">沪 A · 601398</span><h1>工商银行</h1></div><div class="quote-price"><b id="last">—</b><small id="change">等待成交</small></div><dl id="metrics"></dl><button class="link" id="facts">指标详情 ↗</button></section>
 <div class="session"><div><span class="dot"></span><strong id="date"></strong> <span id="phase"></span> </div><button id="news" class="ticker" hidden><b>模拟快讯</b><time id="newsTime"></time><em id="newsMood"></em><span id="newsTicker"><strong id="newsTitle"></strong><span id="newsSummary"></span></span><span aria-hidden="true">›</span></button><div id="sessionAction"></div></div>
@@ -10,5 +10,5 @@
 <section id="clockPanel" class="panel clock" hidden></section>
 <div class="section-title"><h2>账户资产</h2><div class="inline"><span>人民币 · 元</span><button id="manageAccounts" class="link">账户管理 ↗</button></div></div><div id="assets"></div>
 <section class="panel records"><div class="panelhead"><h2>最近委托</h2><div class="inline"><button id="workingOrders" class="link">可撤委托</button><button id="allRecords" class="link">查看交易流水 ↗</button></div></div><div id="records" class="scroll"></div></section>
-<footer><button id="rules">交易规则与费率</button><button id="audit">关于与数据</button></footer></main>
+<footer><button id="storage">数据管理</button><button id="rules">交易规则与费率</button><button id="audit">关于与数据</button></footer></main>
 <dialog id="drawer"><div class="panelhead"><h2 id="dTitle"></h2><button id="dismiss" aria-label="关闭">关闭 ×</button></div><div id="details"></div></dialog><script type="module" src="/app.js"></script></body></html>

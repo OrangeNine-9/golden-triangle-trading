@@ -963,6 +963,8 @@ footer {
   .chartpanel canvas {flex:none;}
 }
 .panel.chartpanel canvas {height:var(--chart-height,182px);min-height:0;flex:none;}
+.workspace-menu{background:transparent;color:white;border:1px solid #6892ad;padding:4px 9px;white-space:nowrap;border-radius:5px}.workspace-menu:hover,.workspace-menu:focus-visible{background:#224c6a;color:white}.workspace-menu.testing{background:#f6e9c9;border-color:#e2c991;color:#644318}
+.ledger-info a,#details a[download]{color:var(--blue)}.ledger-switch{font-weight:700}.ledger-info,.ledger-actions{margin:10px 0}.ledger-actions{display:flex;flex-wrap:wrap;gap:8px}.clear-confirm{color:#983b3e;border-color:#cfa6a6}.session>#sessionAction{grid-column:3}@media(max-width:760px){.session>#sessionAction{grid-column:2}.workspace-menu{display:inline-block;font-size:11px}}
 .queue-note{background:#eef4f8;border-left:3px solid #668ba8;padding:7px 12px;margin:12px 0}.queue-note h3,.queue-note p{margin:2px 0}
 #notice{white-space:pre-line}
 .fill-qty{display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px}
