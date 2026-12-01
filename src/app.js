@@ -289,20 +289,47 @@ function levels(side){
  for(const r of s.levels||[]){if(r.side!==side)continue;const q=r.left??r.n;const prev=grouped.get(r.p)||{p:r.p,q:0,orders:[],avail:0};prev.q+=q;prev.avail+=r.avail??q;prev.orders.push(r);grouped.set(r.p,prev)}
  return [...grouped.values()].sort((a,b)=>side==="B"?b.p-a.p:a.p-b.p);
 }
-function book(){
- const bids=levels("B"),asks=levels("S"),top=[...bids.slice(0,5),...asks.slice(0,5)];
- const max=Math.max(1,...top.map(x=>x.q));
- function row(r,side,i){
-  const tier=(side==="B"?"买":"卖")+"一二三四五"[i];
-  return `<button class="level ${side==="B"?"bid":"ask"}" style="--w:${r?r.q/max*72:0}%" ${r?`data-price="${r.p}" data-dir="${side}" title="${tier} ${fmt(r.p)} 元 · ${r.q.toLocaleString()} 股"`:"disabled"}><span>${tier}</span><b>${r?colored(fmt(r.p),r.p-s.prev):"—"}</b><span>${r?big(r.q/100):"—"}</span></button>`
+function makeDepthRows(){
+ const rows=[];
+ for(const side of ["S","B"]){
+  if(side==="B")$("book").insertAdjacentHTML("beforeend",'<div class="spread"><span id="spreadLabel"></span><b id="spreadValue"></b></div>');
+  for(const index of (side==="S"?[4,3,2,1,0]:[0,1,2,3,4])){
+   const tier=sideLabel(side)[0]+"一二三四五"[index];
+   const button=document.createElement("button");
+   button.className="level "+(side==="B"?"bid":"ask")+(index===0?" best":"");
+   button.dataset.dir=side;
+   button.innerHTML=`<span class="tier">${tier}</span><b class="level-price"></b><span class="depth-meter" aria-hidden="true"><i></i></span><span class="hands"></span>`;
+   $("book").append(button);
+   rows.push({side,index,tier,button})
+  }
  }
- const bidQty=bids.slice(0,5).reduce((n,r)=>n+r.q,0),askQty=asks.slice(0,5).reduce((n,r)=>n+r.q,0),total=bidQty+askQty;
- const buyPct=total?100*bidQty/total:0;
- $("bidShare").textContent="五档买量 "+(total?buyPct.toFixed(0)+"%":"—");$("askShare").textContent="卖量 "+(total?(100-buyPct).toFixed(0)+"%":"—");
- $("balanceFill").style.width=(total?buyPct:0)+"%";$("balanceFill").parentElement.classList.toggle("empty",!total);
- const spread=bids.length&&asks.length?asks[0].p-bids[0].p:null;
- const spreadText=spread===null?"等待双边报价":spread<0?"报价交叉 "+fmt(-spread)+" 元":"买卖价差 "+fmt(spread)+" 元";
- $("book").innerHTML=[4,3,2,1,0].map(i=>row(asks[i],"S",i)).join("")+`<div class="spread"><span>${spreadText}</span></div>`+[0,1,2,3,4].map(i=>row(bids[i],"B",i)).join("")
+ return rows
+}
+let depthRows;
+function book(){
+ const sides={B:levels("B").slice(0,5),S:levels("S").slice(0,5)};
+ const maximum=Math.max(1,...sides.B.map(r=>r.q),...sides.S.map(r=>r.q));
+ depthRows??=makeDepthRows();
+ for(const {button,tier,side,index} of depthRows){
+  const r=sides[side][index];
+  const price=button.querySelector(".level-price");
+  price.textContent=r?fmt(r.p):"—";
+  price.className="level-price "+(r&&r.p>s.prev?"price-up":r&&r.p<s.prev?"price-down":"price-flat");
+  button.lastElementChild.textContent=r?big(r.q/100):"—";
+  button.style.setProperty("--size",r?r.q/maximum:0);
+  button.disabled=!r;
+  if(r)button.dataset.price=r.p;else delete button.dataset.price;
+  button.title=r?`${tier} · ${fmt(r.p)} 元 · ${r.q.toLocaleString()} 股`:`${tier} 暂无报价`;
+  button.setAttribute("aria-label",button.title)
+ }
+ const sum=rows=>rows.reduce((n,r)=>n+r.q,0);
+ const buy=sum(sides.B),sell=sum(sides.S),total=buy+sell,percent=total?100*buy/total:0;
+ $("bidShare").textContent="五档买量 "+(total?Math.round(percent)+"%":"—");
+ $("askShare").textContent="卖量 "+(total?(100-Math.round(percent))+"%":"—");
+ $("balanceFill").style.width=percent+"%";$("balanceFill").parentElement.classList.toggle("empty",!total);
+ const spread=sides.B.length&&sides.S.length?sides.S[0].p-sides.B[0].p:null;
+ $("spreadLabel").textContent=spread!==null&&spread<0?"交叉价差":"买卖价差";
+ $("spreadValue").textContent=spread===null?(buy?"等待卖盘":sell?"等待买盘":"等待双边报价"):fmt(Math.abs(spread))+" 元"
 }
 $("book").onclick=e=>{
  const level=e.target.closest("[data-price]");if(!level)return;
@@ -547,7 +574,7 @@ $("depthAll").onclick=()=>{
  const lab=mode==="lab";
  function show(){
   const total=side=>sides[side].slice(0,5).reduce((sum,r)=>sum+r.q,0);
-  const buy=total("B"),sell=total("S"),share=buy+sell?buy/(buy+sell)*100:50;
+  const buy=total("B"),sell=total("S"),share=buy+sell?buy/(buy+sell)*100:0;
   const ladder=side=>{
    let cumulative=0;
    const rows=sides[side].map((r,i)=>{
@@ -557,7 +584,7 @@ $("depthAll").onclick=()=>{
    return `<section><h3>${side==="B"?"买盘":"卖盘"}</h3>${table(["价格（元）","挂单（股）","累计（股）","笔数"],rows,"暂无挂单")}</section>`
   };
   const wallets=!lab&&own.length?"<h3>本账户在簿委托</h3>"+table(["委托","方向","限价","待成（股）"],own.map(o=>["#"+o.id,sideLabel(o.side),fmt(o.p),o.left])):"";
-  modal("全量订单簿",`<div class="depth-totals"><span>五档买量 <b>${big(buy/100)} 手</b></span><span>五档卖量 <b>${big(sell/100)} 手</b></span></div><div class="depth-ratio" aria-hidden="true"><i style="width:${share}%"></i></div><div class="depth-ladders">${ladder("B")}${ladder("S")}</div>${wallets}`);
+  modal("全量订单簿",`<div class="depth-totals"><span>五档买量 <b>${big(buy/100)} 手</b></span><span>五档卖量 <b>${big(sell/100)} 手</b></span></div><div class="depth-ratio ${buy+sell?"":"empty"}" aria-hidden="true"><i style="width:${share}%"></i></div><div class="depth-ladders">${ladder("B")}${ladder("S")}</div>${wallets}`);
   document.querySelectorAll("[data-queue]").forEach(b=>b.onclick=()=>{
    const [side,i]=b.dataset.queue.split("-"),level=sides[side][Number(i)];
    const rows=level.orders.slice().sort((a,b)=>a.seq-b.seq).map((r,j)=>[j+1,escape(r.id),r.who===undefined?"背景委托":escape(s.accounts[r.who].name),r.left??r.n,r.avail??r.left]);

@@ -70,6 +70,8 @@ python run.py
 
 ## 读盘与撮合回放
 
+五档盘口的价格相对参考价红涨绿跌。挂单量在独立一列显示，十档共用同一比例尺，买卖两侧的量条用蓝色和灰蓝色区分。买一、卖一之间显示买卖价差。
+
 双账户交易的「五档盘口 → 撮合回放」可逐笔查看先入簿和后到达的委托、双方成交前后余量、成交价与定价原因。历史和未来市场可在「全部价位」先看累计深度，再点击具体价格查同价队列。点击主屏档位会将报价填入委托栏，确认提交后才会入簿。下单区的「试算」在当前账本的内存副本中执行相同委托，列出预计成交、待成余量、费用和冻结资产。试算读取当前时点的公开盘口，正式下单按提交时的盘口执行。
 
 分时蓝线显示成交价，虚线均价按当日截至该点的累计成交额除以累计股数计算。点击均价图例可以切换显示。将光标移入图表，或聚焦图表后按左右键，能逐点查阅价量。图表与撮合回放均只读取已发生的成交。交互参考了开源项目的十字线提示、交易面板和逐单撮合设计，本地页面沿用原生 Canvas 与 Python 引擎。[Lightweight Charts 图表提示](https://tradingview.github.io/lightweight-charts/examples/tooltips-and-legends/floating-tooltip) · [VeighNa 交易面板](https://github.com/vnpy/vnpy/blob/master/vnpy/trader/ui/widget.py) · [ABIDES 订单簿](https://github.com/abides-sim/abides/blob/master/util/OrderBook.py)
