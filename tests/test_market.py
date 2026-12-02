@@ -559,6 +559,45 @@ class TradingTests(unittest.TestCase):
             self.assertEqual((int(row["场内次序"]), int(row["累计成交量(股)"]), Decimal(row["累计成交额(元)"])),
                              (index, volume, amount), f"累计至第 {index} 笔")
 
+    def test_historical_interval_query_and_replay_cutoff(self):
+        import csv
+        import io
+        from src import tick_detail
+
+        day = replay.SAMPLE
+        session = m.initial("history", day, 499)
+        session["room"] = "history"
+        bars, ticks, _ = run.historical()
+        frames = replay.frames(next(b for b in bars if b["date"] == day), ticks)
+        raw = run.sample_ordered()
+        interval = {"from": ["10:11:40"], "to": ["13:08:47"]}
+
+        def query(**options):
+            return tick_detail.page(session, {**interval, **options}, raw, [])
+
+        before = query()
+        self.assertEqual((before["clock"], before["matched"]), (session["t"], 0))
+        self.assertEqual(before["requestedEnd"], replay.clock("13:08:47.999"))
+        run.advance(session, frames, replay.clock("13:08:47.000"))
+        partial = query()
+        self.assertEqual(partial["matched"], 11872)
+        run.advance(session, frames, before["requestedEnd"])
+        full = query()
+        self.assertEqual((full["cut"], full["matched"], full["volume"], full["amount"]),
+                         (18370, 11874, 36277582, 18076325738))
+        self.assertEqual(full["rows"][0]["time"], "13:08:47.800")
+        self.assertEqual(query(cut=[partial["cut"]])["matched"], 11872)
+        last = query(**{"from": ["13:08:47.800"], "to": ["13:08:47.800"]})
+        self.assertEqual([r["trade"] for r in last["rows"]], ["1878535"])
+        self.assertEqual(query(**{"from": ["11:45"], "to": ["12:30"]})["matched"], 0)
+        export = csv.reader(io.StringIO(query(format=["csv"]).decode("utf-8-sig")))
+        next(export)
+        expected = [str(t[6]) for t in reversed(raw) if "10:11:40" <= t[0][:8] <= "13:08:47"]
+        self.assertEqual([r[9] for r in export], expected)
+        for invalid in ("14:00", "24:00", "10:11:99"):
+            with self.assertRaises(ValueError):
+                query(**{"from": [invalid]})
+
     def test_tick_details_reveal_only_released_trades(self):
         import csv, io
         from src import tick_detail

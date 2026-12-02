@@ -681,37 +681,76 @@ async function orderDetails(order,back,backLabel="返回委托列表"){
   $("backToOrders").onclick=back
  }catch(e){notice(e.message,true)}
 }
-function marketTape(){
- stop();const day=s.day,scene=s.room,cut=s.printCount,prev=s.prev;
- const filters={from:"",to:"",side:"",number:""};let serial=0;
+async function marketTape(){
+ stop();
+ if(playbackRequest)await playbackRequest;
+ if(mode!=="history")return;
+ const day=s.day,scene=s.room,prev=s.prev;
+ const filters={from:"",to:"",side:"",number:""};
+ let cut=null,clock=null,serial=0;
  const direction=v=>({B:"主动买入",S:"主动卖出",N:"未分类"}[v]||"未分类");
+ const count=v=>v.toLocaleString("zh-CN");
+ function openList(offset){
+  modal(day+" · 当日逐笔",'<form id="tickFilters" class="tick-filters"><label>起始时间<input id="tickFrom" type="time" step="1"></label><label>结束时间<input id="tickTo" type="time" step="1"></label><label>方向<select id="tickSide"><option value="">全部</option><option value="B">主动买入</option><option value="S">主动卖出</option><option value="N">未分类</option></select></label><label>成交序号 / 委托号<input id="tickNumber"></label><button class="primary">查询</button><button type="button" id="tickReset">重置</button></form><p id="tickError" role="alert" hidden></p><div id="tickEvidence" role="status"></div><div id="tickResults"></div>');
+  const form=$("tickFilters"),fields={from:$("tickFrom"),to:$("tickTo"),side:$("tickSide"),number:$("tickNumber")};
+  for(const [name,field] of Object.entries(fields))field.value=filters[name];
+  form.onsubmit=e=>{e.preventDefault();for(const [name,field] of Object.entries(fields))filters[name]=field.value.trim();show(0)};
+  form.oninput=()=>{if($("tickAdvance"))$("tickAdvance").disabled=true};
+  $("tickReset").onclick=()=>{for(const key of Object.keys(fields))fields[key].value=filters[key]="";show(0)};
+  show(offset)
+ }
  async function show(offset){
-  const request=++serial;
-  const params=new URLSearchParams({workspace,mode:"history",date:day,scene,cut,offset,...filters});
+  const request=++serial,results=$("tickResults"),evidence=$("tickEvidence"),error=$("tickError");
+  const params=new URLSearchParams({workspace,mode:"history",date:day,scene,offset,...filters});
+  if(cut!==null)params.set("cut",cut);
+  error.hidden=true;
+  const current=()=>request===serial&&results.isConnected&&$("drawer").open;
   try{
-   const response=await fetch("/api/ticks?"+params),data=await response.json();if(request!==serial)return;
+   const response=await fetch("/api/ticks?"+params),data=await response.json();
+   if(!current())return;
    if(!response.ok)throw Error(data.error||"逐笔读取失败");
-   const rows=data.rows.map(r=>[r.time,colored(fmt(r.p),r.p-prev),r.qty.toLocaleString("zh-CN"),fmt(r.value),direction(r.side),escape(r.trade),`<button class="link" data-print="${r.index}">明细</button>`]);
-   const controls=`<form id="tickFilters" class="tick-filters"><label>起始时间<input id="tickFrom" type="time" step="1" value="${escape(filters.from)}"></label><label>结束时间<input id="tickTo" type="time" step="1" value="${escape(filters.to)}"></label><label>方向<select id="tickSide"><option value="">全部</option><option value="B">主动买入</option><option value="S">主动卖出</option><option value="N">未分类</option></select></label><label>成交序号 / 委托号<input id="tickNumber" value="${escape(filters.number)}"></label><button class="primary">查询</button><button type="button" id="tickReset">重置</button></form>`;
-   modal(day+" · 当日逐笔",controls+`<p class="tape-summary">${data.source} · 已公布 ${cut.toLocaleString("zh-CN")} 笔 · 匹配 ${data.matched.toLocaleString("zh-CN")} 笔 / ${big(data.volume)} 股 / ${big(data.amount/100)} 元</p>`+
-    '<div class="scroll">'+table(["成交时间","成交价","股数","成交额（元）","方向","成交序号",""],rows,"当前时刻或筛选条件下暂无成交")+'</div>'+
-    `<div class="pagination"><a download="601398-${day}-逐笔.csv" href="/api/ticks?${params}&amp;format=csv">导出筛选结果</a><small>${data.matched?Math.floor(offset/50)+1:0} / ${Math.ceil(data.matched/50)} 页</small><button id="tickPrev" ${offset?"":"disabled"}>上一页</button><button id="tickNext" ${offset+50>=data.matched?"disabled":""}>下一页</button></div>`);
-   $("tickSide").value=filters.side;
-   $("tickFilters").onsubmit=e=>{e.preventDefault();Object.assign(filters,{from:$("tickFrom").value,to:$("tickTo").value,side:$("tickSide").value,number:$("tickNumber").value.trim()});show(0)};
-   $("tickReset").onclick=()=>{Object.assign(filters,{from:"",to:"",side:"",number:""});show(0)};
-   $("tickPrev").onclick=()=>show(offset-50);$("tickNext").onclick=()=>show(offset+50);
-   document.querySelectorAll("[data-print]").forEach(button=>button.onclick=()=>{
+   if(cut===null){cut=data.cut;clock=data.clock}
+   params.set("cut",cut);
+   const target=data.requestedEnd===null?null:Math.min(data.requestedEnd,s.marketEnd);
+   const ahead=target!==null&&target>clock;
+   const stats='<div class="tick-stats"><span>区间成交 <b>'+count(data.matched)+'</b> 笔</span><span><b>'+count(data.volume)+'</b> 股</span><span><b>'+fmt(data.amount)+'</b> 元</span></div>';
+   let hint="";
+   if(ahead)hint='<div class="tick-hint"><span>结束时间晚于回放时钟。快进期间的挂单会参与撮合，时钟只能向前。</span><button id="tickAdvance" type="button">推进至 '+preciseTime(target)+' 并查询</button></div>';
+   else if(!cut)hint='<div class="tick-hint"><span>尚未回放到首笔成交。可填结束时间查询，或回到交易台播放。</span><button id="tickPlay" type="button">回到交易台播放</button></div>';
+   evidence.innerHTML='<p class="tape-summary">'+escape(data.source)+' · 回放截至 <strong>'+preciseTime(clock)+'</strong> · 当日已公布 '+count(cut)+' 笔</p>'+stats+hint;
+   const rows=data.rows.map(r=>[r.time,colored(fmt(r.p),r.p-prev),count(r.qty),fmt(r.value),direction(r.side),escape(r.trade),'<button class="link" data-print="'+r.index+'">明细</button>']);
+   const empty=!cut?"当前回放时刻尚无已公布成交":ahead?"已回放部分未找到符合条件的成交":"所选条件下没有符合的成交";
+   results.innerHTML='<div class="scroll">'+table(["成交时间","成交价","股数","成交额（元）","方向","成交序号",""],rows,empty)+'</div>';
+   if(data.matched){
+    results.insertAdjacentHTML("beforeend",'<div class="pagination"><a download="601398-'+day+'-逐笔.csv" href="/api/ticks?'+escape(params.toString())+'&amp;format=csv">导出筛选结果</a><small>'+count(Math.floor(offset/data.size)+1)+' / '+count(Math.ceil(data.matched/data.size))+' 页</small><button id="tickPrev">上一页</button><button id="tickNext">下一页</button></div>');
+    $("tickPrev").disabled=!offset;$("tickNext").disabled=offset+data.size>=data.matched;
+    $("tickPrev").onclick=()=>show(offset-data.size);$("tickNext").onclick=()=>show(offset+data.size)
+   }
+   if(ahead)$("tickAdvance").onclick=async e=>{
+    if(day!==s.day||scene!==s.room){error.textContent="场次已切换，请重新打开当日逐笔。";error.hidden=false;return}
+    e.currentTarget.disabled=true;
+    const ok=await action({action:"advance",target});
+    if(!current())return;
+    cut=null;clock=null;
+    await show(0);
+    if(!ok&&results.isConnected&&$("drawer").open){error.textContent="推进未完成，请检查最新回放时钟后重试。";error.hidden=false}
+   };
+   if($("tickPlay"))$("tickPlay").onclick=()=>{$("drawer").close();$("play").click()};
+   results.querySelectorAll("[data-print]").forEach(button=>button.onclick=()=>{
     const r=data.rows.find(row=>row.index===+button.dataset.print);
     modal("逐笔成交 · "+r.trade,table(["字段","记录"],[
      ["交易日 / 时间",day+" "+r.time],["来源",data.source],["场内次序",r.index],["成交价",colored(fmt(r.p)+" 元",r.p-prev)],
      ["较上笔变动",colored((r.delta>0?"+":"")+fmt(r.delta)+" 元",r.delta)],["成交量",r.qty+" 股 / "+r.qty/100+" 手"],["成交额",fmt(r.value)+" 元"],
      ["方向 / 原标志",direction(r.side)+" / "+escape(r.side)],["成交序号",escape(r.trade)],["交易通道",r.channel??"—"],["买方委托号",r.buy??"—"],["卖方委托号",r.sell??"—"],
      ["原报送时间",r.send??"—"],["原成交时间",r.exchange??"—"],["至该笔累计成交量",r.cumQty.toLocaleString("zh-CN")+" 股"],["至该笔累计成交额",fmt(r.cumValue)+" 元"]
-    ])+'<button id="tickBack">返回逐笔列表</button>');$("tickBack").onclick=()=>show(offset)
+    ])+'<button id="tickBack">返回逐笔列表</button>');$("tickBack").onclick=()=>openList(offset)
    })
-  }catch(e){modal("当日逐笔",`<p>${escape(e.message)}</p><button id="retryTicks">返回查询</button>`);$("retryTicks").onclick=()=>{filters.from="";filters.to="";show(0)}}
+  }catch(e){
+   if(!current())return;
+   evidence.replaceChildren();results.replaceChildren();error.textContent=e.message;error.hidden=false
+  }
  }
- show(0)
+ openList(0)
 }
 $("dayTicks").onclick=marketTape;
 $("workingOrders").onclick=()=>showWorking();
