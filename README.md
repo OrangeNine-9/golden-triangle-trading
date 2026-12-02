@@ -6,9 +6,9 @@
 
 ## Windows 安装
 
-1. 从 [GitHub Releases](https://github.com/OrangeNine-9/golden-triangle-trading/releases/latest) 下载名称以 `windows-x64.msi` 结尾的安装包，双击安装，再从开始菜单打开「金三角交易系统」。安装包自带 Python、网页、依赖及 4,862 个交易日的行情。
+1. Windows 10/11 64 位可从 [GitHub 发行页](https://github.com/OrangeNine-9/golden-triangle-trading/releases/latest) 下载名称以 `windows-x64.exe` 结尾的客户端，双击即可打开交易台，无需另装 Python。希望保留开始菜单入口时，可选同页的 `windows-x64.msi`，安装完成后按 Windows 键搜索并打开「金三角交易系统」。再次双击 MSI 会进入安装维护。
 2. 公开版首次联网从中国投资信息获取 2020-08-13 的原始逐笔样本，核验 SHA-256 后生成本地 Excel。网络不可用时仍可进入三个交易模式，历史时段按内置真实日线生成模拟逐笔。启动器会显示数据口径；可导入完整工行工作簿，重启并重选交易日打开真实样本场次。
-3. 课程提交目录的 `classroom-x64.msi` 附带完整工作簿，首次启动也可离线回放 29,633 笔真实成交。两个安装包使用同一交易程序，完整底表及用户账本保存在 `%LOCALAPPDATA%\GoldenTriangleTrader\data`。
+3. 使用课程包时请先完整解压，双击「安装包/打开金三角交易系统.exe」，保留同目录的「工商银行历史数据.xlsx」。课程包内的 `classroom-x64.msi` 也附带完整工作簿，首次启动也可离线回放 29,633 笔真实成交。两个安装包使用同一交易程序，完整底表及用户账本保存在 `%LOCALAPPDATA%\GoldenTriangleTrader\data`。
 4. 启动器会打开 Chrome。也可复制窗口中的本机地址；服务仅监听本机，关闭启动器退出。升级或卸载保留用户数据。
 
 ## 从源代码启动
