@@ -76,7 +76,15 @@ def valuations():
 
 @lru_cache(maxsize=1)
 def sample_ordered():
-    return tick_detail.rows_for_real(historical()[1])
+    ticks = historical()[1]
+    if not ticks:
+        raise ValueError("此场次使用真实逐笔，请导入完整工行底表并重新启动")
+    return tick_detail.rows_for_real(ticks)
+
+
+def uses_sample(s):
+    # Sessions created before the offline daily mode always had the original sample.
+    return s["day"] == replay.SAMPLE and s.get("realSample", True)
 
 
 def pack(obj):
@@ -156,7 +164,9 @@ def start_day(db,s,style):
     frames=m.tape(secrets.randbits(64),s["prev"],style) if s["mode"]=="sim" else []
     if s["mode"]=="history":
         b=next(b for b in historical()[0] if b["date"]==s["day"])
-        frames=replay.frames(b,historical()[1])
+        ticks = historical()[1]
+        s["realSample"] = s["day"] == replay.SAMPLE and bool(ticks)
+        frames=replay.frames(b,ticks)
         s["depthKey"]=None
     db.execute("insert into day(mode,date,tape) values(?,?,?)",(s.get("room",s["mode"]),s["day"],pack(frames)))
     if frames: advance(s,frames,m.START)
@@ -217,7 +227,7 @@ def restart_future_day(db,s,body):
 def market_end(s):
     if s["mode"] != "history":
         return m.END
-    if s["day"] == replay.SAMPLE:
+    if uses_sample(s):
         # The closing prints in the sample arrive a fraction of a second after 15:00.
         return max(m.CLOSE, replay.clock(sample_ordered()[-1][0]))
     return m.CLOSE
@@ -300,7 +310,7 @@ def state_view(s):
     v["points"]=points
     v["public"]=s["public"][-80:]
     v["printCount"]=len(s["public"])
-    v["source"]=("真实逐笔 · 模拟盘口" if s["day"]==replay.SAMPLE else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
+    v["source"]=("真实逐笔 · 模拟盘口" if uses_sample(s) else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
     v["lastDay"]=historical()[0][-1]["date"]
     v["marketEnd"]=market_end(s)
     v["phase"]="连续竞价" if lab else m.phase(s["t"])
@@ -592,7 +602,7 @@ class Handler(BaseHTTPRequestHandler):
                     item=db.execute("select state from closed_account where system=? and id=?",(mode,ident)).fetchone()
                     return self.reply(200,unpack(item[0])) if item else self.reply(404,{"error":"未找到该销户记录"})
                 if url.path=="/api/ticks" and mode=="history":
-                    real=sample_ordered() if s["day"]==replay.SAMPLE else None
+                    real=sample_ordered() if uses_sample(s) else None
                     synthetic=[] if real is not None else [f for f in read_tape(db,s) if f[1]=="print"]
                     result=tick_detail.page(s,q,real,synthetic)
                     if isinstance(result,bytes): return self.reply(200,result,"text/csv; charset=utf-8")
@@ -617,7 +627,7 @@ class Handler(BaseHTTPRequestHandler):
                     if mode=="sim":
                         args["frames"]=read_tape(db,s)
                     elif mode=="history":
-                        if s["day"]==replay.SAMPLE: args["raw"]=sample_ordered()
+                        if uses_sample(s): args["raw"]=sample_ordered()
                         else: args["bar"]=next(b for b in historical()[0] if b["date"]==s["day"])
                     return self.reply(200,reconcile.report(s,**args))
                 if url.path=="/api/match":
@@ -682,10 +692,13 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--workbook", type=Path, help="从指定的本地实验工作簿读取行情")
+    parser.add_argument("--offline", action="store_true", help="离线启动，优先使用已有完整工作簿")
     args=parser.parse_args()
-    if not WORKBOOK.exists():
-        from src.distribution import ensure_workbook
-        ensure_workbook(WORKBOOK)
+    from src.distribution import resolve_workbook
+    if args.workbook and not args.workbook.is_file():
+        parser.error("未找到指定的实验工作簿")
+    WORKBOOK = args.workbook.resolve() if args.workbook else resolve_workbook(WORKBOOK, offline=args.offline)
     initialize()
     print(f"金三角交易系统  http://127.0.0.1:{args.port}",flush=True)
     ThreadingHTTPServer(("127.0.0.1",args.port),Handler).serve_forever()

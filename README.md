@@ -6,22 +6,27 @@
 
 ## Windows 安装
 
-1. 从 [GitHub Releases](https://github.com/OrangeNine-9/golden-triangle-trading/releases/latest) 下载 Windows x64 的 `.msi` 安装包并双击安装。
-2. 在开始菜单打开「金三角交易系统」。启动器自带 Python，首次联网从中国投资信息的官方地址获取 2020-08-13 的 29,633 笔样本，校验后与包内 4,862 个交易日的日线合成 Excel。若已有项目完整 Excel，可放入下述数据目录；下载失败时也可在启动器中导入。
-3. 启动器自动打开 Chrome。未安装 Chrome 时，可复制启动器显示的本机地址。以后启动和交易均可离线运行。
-
-账本与完整历史数据保存在 `%LOCALAPPDATA%\GoldenTriangleTrader\data`。升级或卸载程序会保留该目录。首次安装的用户自行开户，日常试用可在封面选「测试账本」。
+1. 从 [GitHub Releases](https://github.com/OrangeNine-9/golden-triangle-trading/releases/latest) 下载名称以 `windows-x64.msi` 结尾的安装包，双击安装，再从开始菜单打开「金三角交易系统」。安装包自带 Python、网页、依赖及 4,862 个交易日的行情。
+2. 公开版首次联网从中国投资信息获取 2020-08-13 的原始逐笔样本，核验 SHA-256 后生成本地 Excel。网络不可用时仍可进入三个交易模式，历史时段按内置真实日线生成模拟逐笔。启动器会显示数据口径；可导入完整工行工作簿，重启并重选交易日打开真实样本场次。
+3. 课程提交目录的 `classroom-x64.msi` 附带完整工作簿，首次启动也可离线回放 29,633 笔真实成交。两个安装包使用同一交易程序，完整底表及用户账本保存在 `%LOCALAPPDATA%\GoldenTriangleTrader\data`。
+4. 启动器会打开 Chrome。也可复制窗口中的本机地址；服务仅监听本机，关闭启动器退出。升级或卸载保留用户数据。
 
 ## 从源代码启动
 
-使用 Python 3.11 或更新版本，在项目根目录执行以下命令。首次启动的行情准备流程与安装版相同。
+使用 Python 3.11 或更新版本，在项目根目录运行：
 
 ```shell
-python -m pip install openpyxl==3.1.5
+python -m pip install -r requirements.txt
 python run.py
 ```
 
-打开[本地交易大厅](http://127.0.0.1:8765/)。源码版把账本保存在项目的 `data/`。正式版安装包和源码共用同一套交易引擎与网页。需要从头构建 MSI 时，在 Windows x64 的 PowerShell 运行 `.\release\build.ps1`，成品位于 `dist/`。
+[打开本地交易大厅](http://127.0.0.1:8765/)。首次启动可自动准备数据。已有课程数据时运行 `python run.py --workbook "../数据/工商银行历史数据.xlsx"`。无网络也可用 `python run.py --offline` 从内置日线启动。源码版将个人账本保存在项目的 `data/`。
+
+构建 Windows x64 安装包时，在 Windows PowerShell 执行 `.\release\build.ps1`。另需生成课程离线安装包时执行 `.\release\build.ps1 -ClassroomWorkbook "data/工商银行历史数据.xlsx"`。文件写入 `dist/`。本次发行版为 1.0.4。
+
+## 开源许可与行情资料
+
+本项目原创程序及使用说明采用 [MIT 许可证](LICENSE)。第三方库沿用各自许可。行情和逐笔样本的权利归各自提供方，引用信息见工作簿「来源与处理」和[官方样本目录](https://www.ciis.com.hk/hongkong/en/historicaldata1/sampledata/index.shtml)。课程报告、汇报、视频和私人交易账本单独管理。可用 `python -m release.export_experiment 双账户实验流水.xlsx` 在内存中重做课堂的双账户实验，生成委托、成交、流水和买量对照。
 
 ![交易工作台](docs/交易工作台.png)
 

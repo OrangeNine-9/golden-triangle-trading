@@ -10,7 +10,7 @@ from pathlib import Path
 from tkinter import Tk, StringVar, filedialog, ttk
 
 import run
-from src.distribution import WORKBOOK_NAME, ensure_workbook
+from src.distribution import TEMPLATE, WORKBOOK_NAME, resolve_workbook
 
 
 def chrome_path():
@@ -22,8 +22,9 @@ def chrome_path():
 def serve(args, notify):
     run.DATA = args.data_dir
     run.DB = run.DATA / "market.sqlite"
-    run.WORKBOOK = run.DATA / WORKBOOK_NAME
-    ensure_workbook(run.WORKBOOK, lambda msg: notify("status", msg))
+    seed = Path(sys.executable).with_name(WORKBOOK_NAME) if getattr(sys, "frozen", False) else None
+    run.WORKBOOK = resolve_workbook(run.DATA / WORKBOOK_NAME, seed=seed, offline=args.offline,
+                                    progress=lambda msg: notify("status", msg))
     notify("status", "正在载入行情和本地账本…")
     run.initialize()
     try:
@@ -43,6 +44,7 @@ def main():
                         default=Path(os.environ["LOCALAPPDATA"]) / "GoldenTriangleTrader" / "data")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="优先使用本机已有数据，不访问网络")
     args = parser.parse_args()
     root = Tk()
     root.title("金三角交易系统")
@@ -102,7 +104,11 @@ def main():
                     os.replace(temp, target)
                 finally:
                     temp.unlink(missing_ok=True)
-            start()
+            if server:
+                import_data.pack_forget()
+                status.set("完整底表已保存。重新启动后选择 2020-08-13 新开历史场次，即可回放真实逐笔。")
+            else:
+                start()
         except Exception as exc:
             status.set(str(exc))
 
@@ -123,6 +129,9 @@ def main():
                 open_button.configure(state="normal")
                 if not args.no_browser:
                     launch()
+                if run.WORKBOOK == TEMPLATE:
+                    status.set("已启用内置日线，历史逐笔由日线模拟。导入完整底表并重启，可使用真实逐笔。")
+                    import_data.pack(side="left", padx=5)
             elif kind == "error":
                 status.set("启动未完成。可重试或导入工行底表。 " + value)
                 retry.pack(side="left", padx=5)

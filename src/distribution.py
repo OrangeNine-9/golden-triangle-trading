@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import os
 import tempfile
+import shutil
+import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -56,6 +58,32 @@ def ensure_workbook(target, progress=print):
                 os.replace(temp, target)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def resolve_workbook(target, *, seed=None, offline=False, progress=print):
+    """Use the persistent workbook, a classroom installation, or the frozen daily bars."""
+    if target.is_file():
+        return target
+    if seed is not None and seed.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".xlsx", delete=False) as tmp:
+            temp = Path(tmp.name)
+        try:
+            shutil.copyfile(seed, temp)
+            if not target.exists():
+                os.replace(temp, target)
+        finally:
+            temp.unlink(missing_ok=True)
+        return target
+    if not offline:
+        try:
+            ensure_workbook(target, progress)
+            return target
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            if not TEMPLATE.is_file():
+                raise
+            progress(f"官方逐笔未就绪（{exc}），已启用内置日线。")
+    return TEMPLATE
 
 
 if __name__ == "__main__":

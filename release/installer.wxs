@@ -2,7 +2,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="金三角交易系统" Language="2052" Codepage="936" Version="$(var.ReleaseVersion)" Manufacturer="Golden Triangle" UpgradeCode="{C8FDB122-D528-4431-8C1D-BB9F3A1AB6CF}">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" SummaryCodepage="936"/>
-    <MajorUpgrade DowngradeErrorMessage="已安装较新版本。"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装较新版本。"/>
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="TradingIcon" SourceFile="resources/app.ico"/>
     <Property Id="ARPPRODUCTICON" Value="TradingIcon"/>
@@ -11,6 +11,14 @@
         <Component Id="Terminal" Guid="{6AEAC01F-BB35-43FB-A8D4-A576BBF67ACF}" Win64="yes">
           <File Id="TerminalExe" Source="dist/GoldenTriangle.exe" KeyPath="yes"/>
         </Component>
+        <Component Id="CodeLicense" Guid="{05FDB74A-2A4C-4D09-9EDF-E96448BC4F04}" Win64="yes">
+          <File Id="CodeLicenseFile" Name="LICENSE.txt" Source="LICENSE" KeyPath="yes"/>
+        </Component>
+        <?ifdef ClassroomWorkbook?>
+        <Component Id="ClassroomData" Guid="{675DBD18-8442-4E84-ACC4-9073324E864D}" Win64="yes">
+          <File Id="ClassroomDataFile" Name="工商银行历史数据.xlsx" Source="$(var.ClassroomWorkbook)" KeyPath="yes"/>
+        </Component>
+        <?endif?>
       </Directory></Directory></Directory>
       <Directory Id="ProgramMenuFolder">
         <Component Id="Menu" Guid="{DB5BBBBD-5627-4825-B188-557BA8DE2E3A}" Win64="yes">
@@ -19,6 +27,8 @@
         </Component>
       </Directory>
     </Directory>
-    <Feature Id="Main" Title="金三角交易系统" Level="1"><ComponentRef Id="Terminal"/><ComponentRef Id="Menu"/></Feature>
+    <Feature Id="Main" Title="金三角交易系统" Level="1"><ComponentRef Id="Terminal"/><ComponentRef Id="Menu"/><ComponentRef Id="CodeLicense"/>
+      <?ifdef ClassroomWorkbook?><ComponentRef Id="ClassroomData"/><?endif?>
+    </Feature>
   </Product>
 </Wix>

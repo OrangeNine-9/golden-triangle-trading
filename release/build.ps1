@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.3')
+﻿param([string]$Version = '1.0.4', [string]$ClassroomWorkbook)
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric major.minor.patch version' }
 $root = Split-Path $PSScriptRoot -Parent
@@ -25,11 +25,20 @@ try {
     $assets += @('--add-data', ((Join-Path $root 'resources') + ';resources'), '--add-data', ((Join-Path $cache 'Python-LICENSE.txt') + ';licenses'))
     & $python -m PyInstaller --noconfirm --onefile --windowed --name GoldenTriangle --icon (Join-Path $root 'resources/app.ico') --distpath $dist --workpath (Join-Path $cache 'pyi') --specpath $cache --copy-metadata openpyxl --copy-metadata et-xmlfile @assets desktop.py
     if ($LASTEXITCODE) { throw 'Executable build failed' }
-    $obj = Join-Path $cache 'installer.wixobj'
-    & (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dReleaseVersion=$Version" -out $obj release/installer.wxs
-    if ($LASTEXITCODE) { throw 'WiX compile failed' }
-    $msi = Join-Path $dist "GoldenTriangle-$Version-windows-x64.msi"
-    & (Join-Path $wix 'light.exe') -nologo -sval -spdb -out $msi $obj
-    if ($LASTEXITCODE) { throw 'MSI link failed' }
-    Get-FileHash $msi | Format-List
+    function Write-Installer([string]$flavor, [string[]]$defines) {
+        $obj = Join-Path $cache "installer-$flavor.wixobj"
+        & (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dReleaseVersion=$Version" @defines -out $obj release/installer.wxs
+        if ($LASTEXITCODE) { throw 'WiX compile failed' }
+        $msi = Join-Path $dist "GoldenTriangle-$Version-$flavor.msi"
+        & (Join-Path $wix 'light.exe') -nologo -sval -spdb -out $msi $obj
+        if ($LASTEXITCODE) { throw 'MSI link failed' }
+        Get-FileHash $msi | Format-List
+    }
+    Write-Installer 'windows-x64' @()
+    if ($ClassroomWorkbook) {
+        $inputFile = (Resolve-Path -LiteralPath $ClassroomWorkbook).Path
+        & $python -c "from openpyxl import load_workbook; import sys; w=load_workbook(sys.argv[1],read_only=True); assert w['逐笔成交样本'].max_row==29634 and w['历史日线'].max_row==4863; w.close()" $inputFile
+        if ($LASTEXITCODE) { throw 'The classroom installer requires the complete frozen workbook' }
+        Write-Installer 'classroom-x64' @("-dClassroomWorkbook=$inputFile")
+    }
 } finally { Pop-Location }

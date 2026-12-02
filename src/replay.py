@@ -61,7 +61,7 @@ def reconstruct(bar):
 
 
 def frames(bar,ticks):
-    if bar["date"]==SAMPLE:
+    if bar["date"]==SAMPLE and ticks:
         pts=[[clock(x[0]),"print",x[1],x[2],x[8],str(x[6])] for x in ticks]
         # Preserve source order for equal timestamps and the exchange trade identifier.
         pts.sort(key=lambda x:(x[0],int(x[5])))
