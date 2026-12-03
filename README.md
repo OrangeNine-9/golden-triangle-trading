@@ -22,7 +22,7 @@ python run.py
 
 [打开本地交易大厅](http://127.0.0.1:8765/)。首次启动可自动准备数据。已有课程数据时运行 `python run.py --workbook "../数据/工商银行历史数据.xlsx"`。无网络也可用 `python run.py --offline` 从内置日线启动。源码版将个人账本保存在项目的 `data/`。
 
-构建 Windows x64 安装包时，在 Windows PowerShell 执行 `.\release\build.ps1`。另需生成课程离线安装包时执行 `.\release\build.ps1 -ClassroomWorkbook "data/工商银行历史数据.xlsx"`。文件写入 `dist/`。本次发行版为 1.0.4。
+构建 Windows x64 安装包时，在 Windows PowerShell 执行 `.\release\build.ps1`。另需生成课程离线安装包时执行 `.\release\build.ps1 -ClassroomWorkbook "data/工商银行历史数据.xlsx"`。文件写入 `dist/`。本次发行版为 1.0.5。
 
 ## 开源许可与行情资料
 

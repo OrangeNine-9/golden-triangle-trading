@@ -35,9 +35,12 @@
 @media(min-width:901px){.figure canvas{height:clamp(180px,23vh,265px)}}
 @media(min-width:651px) and (max-width:800px){.hero{grid-template-columns:1fr 1.15fr;gap:18px}h1{font-size:clamp(36px,4.7vw,40px)}.quote-leg{gap:4px}.quote-leg+.quote-leg{padding-left:6px}.quote-legs{gap:5px}}
 @media(max-width:650px){.quote-preview{margin-top:13px;padding-top:6px;max-width:none}.quote-trace{height:26px;margin:3px 0}.quote-leg b{font-size:15px}.quote-toggle{height:25px;width:30px}.hero{padding-block:18px}.quote-legs{gap:8px}}
+
+.intro .signature{display:block;width:clamp(169px,15vw,213px);height:auto;margin:-3px 0 14px 2px}
+@media(max-width:650px){.intro .signature{width:156px;margin:0 0 10px}}
 </style></head>
 <body><canvas id="pointerTrail" aria-hidden="true" hidden></canvas><header class="mast"><div class="shell"><div class="brand"><i class="mark" aria-hidden="true"></i>金三角交易系统</div><div class="books" aria-label="选择账本"><button data-book="main" aria-pressed="true">正式账本</button><button data-book="test" aria-pressed="false">测试账本</button></div></div></header>
-<main class="shell"><section class="hero"><div class="intro"><div class="symbol"><i></i>工商银行 · 601398.SH</div><h1>金三角交易系统</h1><p>从一张委托开始，观察买卖双方如何形成价格，再进入历史或模拟市场交易。</p>
+<main class="shell"><section class="hero"><div class="intro"><div class="symbol"><i></i>工商银行 · 601398.SH</div><h1>金三角交易系统</h1><img class="signature" src="/wordmark.svg" width="333" height="66" alt="Golden Triangle"><p>从一张委托开始，观察买卖双方如何形成价格，再进入历史或模拟市场交易。</p>
 <div class="quote-preview" role="group" aria-label="模拟盘口报价">
 <div class="quote-head"><span class="quote-tag">模拟盘口</span><div class="quote-tools"><span>最新成交 <strong data-last>9.02</strong></span><button type="button" class="quote-toggle" aria-label="暂停报价动画" title="暂停报价动画">Ⅱ</button></div></div>
 <canvas class="quote-trace" aria-hidden="true"></canvas>

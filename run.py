@@ -573,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
         mode=q.get("mode",["lab"])[0]
         if mode not in ("sim","lab","history","auto"): return self.reply(400,{"error":"模式无效"})
         try:
+            if url.path=="/wordmark.svg":
+                return self.reply(200,(ROOT/"resources"/"wordmark.svg").read_bytes(),"image/svg+xml")
             if url.path=="/favicon.ico":
                 return self.reply(200,(ROOT/"resources"/"app.ico").read_bytes(),"image/x-icon")
             if url.path in ("/","/app.js","/style.css"):

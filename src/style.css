@@ -1127,3 +1127,6 @@ body>header{background:#0d2538;color:#edf6fc;border-color:#234359}.brand{color:i
 .tick-stats{margin:0 0 .75rem;color:#284966;font-variant-numeric:tabular-nums}
 .tick-stats b{color:#173952}
 .tick-hint{justify-content:space-between;background:#edf4f9;padding:.6rem .75rem;margin-bottom:.7rem;border-radius:5px;color:#284966}
+
+.brand-lockup{display:grid;align-content:center;justify-items:start;line-height:1.12;gap:1px}.brand-lockup img{display:block;width:106px;height:auto}.brand:focus-visible{outline:2px solid #8cc8dd;outline-offset:3px}
+@media(max-width:650px){.brand-lockup img{width:89px}}
