@@ -1,4 +1,4 @@
-﻿param([string]$Version = '1.0.5', [string]$ClassroomWorkbook)
+﻿param([string]$Version = '1.0.6', [string]$ClassroomWorkbook)
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric major.minor.patch version' }
 $root = Split-Path $PSScriptRoot -Parent

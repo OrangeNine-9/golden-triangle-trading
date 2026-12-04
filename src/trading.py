@@ -38,6 +38,17 @@ def phase(t):
     return "盘后定价" if t < END else "已收盘"
 
 
+def accepted_kinds(mode, t):
+    if mode == "lab":
+        return ["限价"]
+    kinds = []
+    if phase(t) in ("开盘集合", "连续竞价", "收盘集合"):
+        kinds.append("限价")
+    if mode == "sim" and (CONT <= t < LUNCH or PM <= t < END):
+        kinds.append("收盘定价")
+    return kinds
+
+
 def account(name,cash,shares,price):
     return dict(name=name,cash=cash,shares=shares,today=0,cost=shares*price,
                 initial=cash+shares*price,realized=0)
@@ -167,10 +178,8 @@ def submit(s,data):
     stage=phase(s["t"])
     if s["mode"]=="history" and kind=="收盘定价": raise ValueError("历史回放使用日间竞价委托")
     if market:
-        t=s["t"]
-        if kind=="收盘定价":
-            if not (CONT<=t<LUNCH or PM<=t<END): raise ValueError("当前时段不接受收盘定价委托")
-        elif stage not in ("开盘集合","连续竞价","收盘集合"): raise ValueError("当前时段不接受竞价委托")
+        if kind not in accepted_kinds(s["mode"], s["t"]):
+            raise ValueError(f"{stage}时段不接受{kind}委托")
         lo,hi=max(1,rounded(s["prev"]*9,10)),rounded(s["prev"]*11,10)
         if stage=="连续竞价" and kind=="限价":
             public=s["book"].values()

@@ -29,7 +29,7 @@ const modeNames={lab:"双账户手动",auto:"随机演示",history:"历史交易
 const api=(name,extra="",scope=room())=>`/api/${name}?mode=${scope}&workspace=${encodeURIComponent(workspace)}${extra}`;
 async function get(url){const r=await fetch(url);if(!r.ok) throw Error("读取失败");return r.json()}
 function notice(msg,err=false){$("notice").textContent=msg;$("notice").className=err?"error":""}
-function stop(){playing=false;$("newsTicker").getAnimations().forEach(a=>a.cancel());clearTimeout(autoTimer);autoTimer=null;if($("autoPlay"))$("autoPlay").textContent="▶ 连续播放";if($("play"))$("play").textContent="▶ 播放"}
+function stop(){playing=false;$("newsTicker").getAnimations().forEach(a=>a.cancel());clearTimeout(autoTimer);autoTimer=null;if($("autoPlay"))$("autoPlay").textContent="▶ 连续播放";if($("play"))$("play").textContent="▶ 播放";updateOrderGuide()}
 function resetTimer(){startReal=performance.now();startMarket=s.t}
 function selectAccount(index){
  who=index??0;
@@ -61,7 +61,8 @@ async function action(body){
   const data=await r.json();
   if(!r.ok){
    if(r.status===409){stop();await applyState(await get(api("state")),true)}
-   throw Error(data.error||"操作失败")
+   if(r.status>=500||body.action==="advance"||body.action==="auto_step")stop();
+   notice(data.error||"操作失败",true);return false
   }
   await applyState(data,["account","close_account","auto_seed"].includes(body.action));
   return true
@@ -93,7 +94,7 @@ function accountForm(){
  const flexible=lab;
  const walletFields=(id,title,cash,shares)=>`<fieldset class="opening-wallet"><legend>${title}</legend><label>账户名称<input id="${id}" maxlength="24" required></label><div class="dual"><label>初始现金（元）<input id="${id}Cash" type="number" min="0" max="1000000000000" step=".01" value="${cash}" required></label><label>初始持股（股）<input id="${id}Shares" type="number" min="0" max="1000000000" step="1" value="${shares}" required></label></div></fieldset>`;
  const fields=lab?'<label>起始角色<select id="capitalRoles"><option value="standard">A 持资金 · B 持股</option><option value="reverse">A 持股 · B 持资金</option></select></label>'+walletFields("nameCash","账户 A",100000,0)+walletFields("nameStock","账户 B",0,10000):'<label>账户名称<input id="nameCash" maxlength="24" required></label>';
- modal(lab?"开立双账户":"开立交易账户",`<form id="opening" class="dialog-form">${fields}<p>${flexible?"现金和持股可自由组合。初始股票按开户时的市价建成本，当日可卖。":"本模式初始现金 100,000 元。"} 旧版未命名账户沿用已有余额。</p><button class="primary">确认开户</button><p id="openMessage" role="status"></p></form>`);
+ modal(lab?"开立双账户":"开立交易账户",`<form id="opening" class="dialog-form">${fields}<p>${flexible?"现金和持股可自由组合。初始股票按开户时的市价建成本，当日可卖。":"初始现金 100,000 元，持股 0 股。开户后可在委托区播放行情或逐步推进。"} 旧版未命名账户沿用已有余额。</p><button class="primary">确认开户</button><p id="openMessage" role="status"></p></form>`);
  if(lab)$("capitalRoles").onchange=e=>{const reverse=e.target.value==="reverse";$("nameCashCash").value=reverse?0:100000;$("nameCashShares").value=reverse?10000:0;$("nameStockCash").value=reverse?100000:0;$("nameStockShares").value=reverse?0:10000};
  $("opening").onsubmit=async e=>{e.preventDefault();const name=$("nameCash").value;const body=lab?{names:[name,$("nameStock").value]}:{name};
   if(flexible){
@@ -101,7 +102,7 @@ function accountForm(){
    const config=ids.map(id=>({cash:$(id+"Cash").value,shares:$(id+"Shares").value}));
    if(config.some((c,i)=>Number(c.cash)!==(i===0?100000:0)||Number(c.shares)!==(i===1?10000:0)))body.endowments=config
   }
-  if(await action({action:"account",...body})){selectAccount(registered().find(i=>s.accounts[i].name===name.trim().normalize("NFKC"))??registered()[0]);setup();render();$("drawer").close();notice("开户成功")}
+  if(await action({action:"account",...body})){selectAccount(registered().find(i=>s.accounts[i].name===name.trim().normalize("NFKC"))??registered()[0]);setup();render();$("drawer").close();notice(lab?"开户成功，可以提交报价。":"开户成功，已选中当前账户。")}
   else $("openMessage").textContent=$("notice").textContent
  }
 }
@@ -182,7 +183,7 @@ function setup(){
  $("preview").onclick=()=>previewOrders(ticket());
  if(lab){$("ladderOrder").onclick=ladderTicket;$("pair").onclick=()=>submit(ticket());document.querySelectorAll("[data-single]").forEach(b=>b.onclick=()=>submit([order(b.dataset.single)]))}
  else{$("user").onchange=e=>{selectAccount(Number(e.target.value));render()};$("submitOne").onclick=()=>submit(ticket());
- $("newAcct").onclick=accountForm;}
+ $("newAcct").onclick=accountForm;$("kind").onchange=$("side").onchange=updateOrderGuide;}
  $("sessionAction").innerHTML=lab?'<button id="labNext">下一交易日 →</button>':"";
  if(lab){
  $("sessionAction").innerHTML='<div class="inline"><div class="segments"><button id="manual" class="'+(!auto?"on":"")+'">手动报价</button><button id="random" class="'+(auto?"on":"")+'">随机演示</button></div>'+(!auto?'<button id="labNext">下一交易日 →</button>':'')+'</div>';
@@ -208,7 +209,7 @@ function setup(){
  }
  if(!lab){
  $("clockPanel").innerHTML=`<strong id="clock"></strong><button id="play">▶ 播放</button><button id="step">下一事件</button><label>倍速 <select id="speed">${Array.from({length:60},(_,i)=>`<option value="${i+1}" ${speed===i+1?"selected":""}>1:${i+1}</option>`).join("")}</select></label><input id="seek" type="range" step="any" min="33300" max="${s.marketEnd}" aria-label="仅向前快进"><span id="seekTime"></span>${mode==="sim"?'<select id="style" aria-label="下一个交易日风格"><option>随机</option><option>上涨</option><option>下跌</option><option>震荡</option></select><button id="restartDay">重开当日</button>':'<button id="pick">选择交易日</button>'}<button id="next">下一交易日 →</button>`;
- $("play").onclick=()=>{if(playing){stop();return}playing=true;resetTimer();$("play").textContent="❚❚ 暂停"};$("speed").onchange=e=>{speed=Number(e.target.value);resetTimer()};
+ $("play").onclick=()=>{if(playing){stop();return}playing=true;resetTimer();$("play").textContent="❚❚ 暂停";updateOrderGuide()};$("speed").onchange=e=>{speed=Number(e.target.value);resetTimer()};
  $("step").onclick=()=>{stop();action({action:"step"})};$("next").onclick=nextDay;
  $("seek").oninput=e=>{draggingSeek=true;$("seekTime").textContent=time(+e.target.value)};
  $("seek").onchange=async e=>{const value=+e.target.value,target=value>=s.marketEnd?s.marketEnd:Math.floor(value);draggingSeek=false;stop();if(target<s.t){notice("时钟只能向前。",true);render();return}await action({action:"advance",target});render()};
@@ -221,6 +222,43 @@ function setup(){
   $("openGate").onclick=accountForm;
  }
 }
+function updateOrderGuide(){
+ const guide=$("orderGuide");
+ guide.hidden=!s||mode==="lab"||!$("submitOne");
+ if(guide.hidden)return;
+ const phase=s.phase,kind=$("kind").value,closed=phase==="已收盘";
+ const accepting=s.acceptedKinds.includes(kind);
+ $("submitOne").disabled=$("preview").disabled=!accepting;
+ $("guideStatus").textContent=phase+" · "+(closed?"已结束":playing?"播放中":"已暂停");
+ $("guidePlay").hidden=closed;
+ $("guidePlay").textContent=playing?"暂停行情":"播放行情";
+ const jump=$("guideJump");
+ const target=s.t<34200?34200:phase==="午间休市"?46800:null;
+ const lastDate=mode==="history"&&s.day>=s.lastDay;
+ jump.hidden=(target===null&&!closed)||(closed&&lastDate);
+ jump.textContent=closed?"进入下一交易日 →":target===34200?"快进至 09:30 连续竞价 →":"快进至 13:00 下午开市 →";
+ jump.onclick=async()=>{
+  if(closed){nextDay();return}
+  stop();if(playbackRequest)await playbackRequest;
+  if(target>s.t)await action({action:"advance",target})
+ };
+ const hints={
+  "开盘集合":"可以先报限价单。播放行情，或快进到连续竞价，系统会依次处理途中所有成交。",
+  "开盘间隔":"开盘集合竞价已结束，09:30 恢复限价申报。",
+  "午间休市":"午休期间暂停受理新单，已有余单保留，13:00 继续撮合。",
+  "收盘集合":"限价单等待收盘集合撮合，可撤回未成余量。",
+  "竞价收盘":mode==="sim"?"日间限价申报已结束。可选收盘定价，15:05 起按收盘价撮合。":"日间申报已结束，推进至最后一笔即可查看完整逐笔。",
+  "盘后定价":"请选择收盘定价，符合收盘价的委托按申报先后撮合。",
+  "已收盘":lastDate?"已到历史数据末日，可在“选择交易日”中新开或继续已有场次。":"当日交易已结束。进入下一交易日后，当天买入的股份转为可卖。"
+ };
+ let hint=hints[phase]||"点五档报价可填入限价。有可成交对手量时即使暂停也能成交，余单随行情继续撮合。";
+ if(kind==="收盘定价"&&accepting&&s.t<54300)hint="收盘定价单按当日收盘价撮合。15:05 前可先申报，推进到盘后观察成交。";
+ if(accepting&&$("side").value==="S"&&!s.accounts[who]?.sellable)
+  hint=s.accounts[who]?.shares?"当前可卖 0 股。当天买入次日可卖，已挂卖部分可撤单解冻。":"当前持股 0 股。买入成交后，下一个交易日可卖。";
+ $("guideText").textContent=hint;
+}
+$("guidePlay").onclick=()=>$("play")?.click();
+
 function ladderTicket(){
  stop();
  modal("阶梯报价",`<form id="ladderForm" class="dialog-form"><div class="dual"><label>报价账户<select id="ladderWho">${accountOptions(initialDealer("S"))}</select></label><label>方向<select id="ladderSide"><option value="S">卖出 · 逐档提高</option><option value="B">买入 · 逐档降低</option></select></label></div><div class="dual"><label>第一档价格（元）<input type="number" id="ladderPrice" min=".01" step=".01" value="${fmt(s.last||s.prev).replaceAll(",","")}" required></label><label>每档数量（股）<input type="number" id="ladderQty" min="100" max="1000000" step="100" value="100" required></label><label>档数<input type="number" id="ladderCount" min="2" max="10" value="3" required></label><label>档距（分）<input type="number" id="ladderStep" min="1" max="100" value="1" required></label></div><p id="ladderReadout"></p><p>每一档都是本账户的真实模拟委托，按价格和提交顺序撮合。任一档申报失败时整组撤回。</p><button class="primary">提交阶梯报价</button><p id="ladderMessage" role="status"></p></form>`);
@@ -369,7 +407,7 @@ function render(){
  $("assets").innerHTML=registered().map(i=>{const a=s.accounts[i];return `<article class="account"><header><strong>${escape(a.name)}</strong><span>总盈亏 <em class="${sign(a.profit)}">${a.profit>=0?"+":""}${fmt(a.profit)}</em></span></header><dl>${dl("总资产",fmt(a.equity))}${dl("可用资金",fmt(a.free))}${dl("持仓 / 可卖（股）",`${a.shares} / ${a.sellable}`)}</dl><div class="accountfoot"><span class="${a.locked||a.stockLocked?"held":"muted"}">冻结 ${fmt(a.locked)} 元 · ${a.stockLocked} 股</span><button class="link acctDetail" data-i="${i}">持仓明细 ↗</button></div></article>`}).join("")||'<p class="empty-account">当前模式尚未开户</p>';
  document.querySelectorAll(".acctDetail").forEach(el=>el.onclick=()=>{const a=s.accounts[+el.dataset.i];modal(a.name,table(["项目","金额 / 数量"],[["初始净值",fmt(a.initial)],["现金余额",fmt(a.cash)],["可用现金",fmt(a.free)],["冻结现金",fmt(a.locked)],["累计已实现盈亏",fmt(a.realized)],["浮动盈亏",fmt(a.floating)],["持仓均价（含买入费用）",a.shares?fmt(a.cost/a.shares,4):"—"],["今日买入（股）",a.today],["冻结股份（股）",a.stockLocked],["累计收益率",((a.profit/a.initial)*100).toFixed(3)+"%"]]))});
  updateSweep();refreshNews();
- book();renderTape();drawSpark();renderRecords();draw()
+ updateOrderGuide();book();renderTape();drawSpark();renderRecords();draw()
 }
 function recordTable(kind,records){
  const name=x=>escape(s.accounts[x]?.name||"");
@@ -766,7 +804,7 @@ $("facts").onclick=()=>{
  modal("工商银行 · 行情指标",table(["指标","数值"],rows)+
   '<p class="note">均价为累计成交额除以股数。振幅以昨日参考收盘价为基准。换手率按流通 A 股计算。总市值按 A 股价格乘全部普通股股本估算。市值和市盈率盘前按参考价估算，盘中随最新成交价更新。</p>');
 };
-$("rules").onclick=()=>modal("本场交易规则",mode==="lab"?`<p>默认 A 持 100,000 元、B 持 10,000 股，也可以互换买卖角色，自选两户的初始现金与持股。初始净值为现金加初始持股市值。实际交叉成交才会生成价格，扫过多档可在价格冲击明细中核对。</p><p>双边报价按你选的顺序入簿。买价达到卖价时，排在簿中的对手报价定价；同价先来先成，余量可撤。费用为零，买入当日计入持仓，下一交易日转为可卖。</p><p>进入随机演示会创建两只系统账户。开始新一轮会删除上一轮的演示账本。随机演示每步自动提交或撤销一张单。每 40 步结算一个演示日，第 41 步起结转可卖股份。相同种子从头开始可重现整个交易过程。</p>`:`<p>限价买入按 100 股整手申报，成交依对手价格和可成交量执行。买单冻结限价金额与预计费用；卖单冻结可卖股份。T+1 按交易日结转。</p><p>教学账户固定万分之 2.5 全佣，每张成交委托最低 5 元；过户费双向十万分之一，印花税卖出万分之五。各项累计到分，撤单免费。教学模式允许在任意时段即时撤回尚未成交的余量，含实盘集合竞价的禁撤时段。历史模式沿用本实验统一费率。</p>${mode==="sim"?"<p>盘后在 15:05 至 15:30 撮合收盘定价委托。买入限价须达到收盘价，卖出限价须低于或等于收盘价。符合条件的委托按申报先后排队，统一按当日收盘价成交。</p>":""}<p>单轮时钟只能向前。模拟快讯按市场时钟发布，暂停后停留在当前消息。</p>${mode==="sim"?"<p>重开当日会恢复本日开盘前的账户，撤回本轮全部当日操作，从 09:15 按新走势开始。</p>":"<p>完整底表可回放样本日真实逐笔。仅有日线时按开高低收和量额模拟，当场口径见行情栏。盘口及账户成交均为模拟。</p>"}`);
+$("rules").onclick=()=>modal("本场交易规则",mode==="lab"?`<p>默认 A 持 100,000 元、B 持 10,000 股，也可以互换买卖角色，自选两户的初始现金与持股。初始净值为现金加初始持股市值。实际交叉成交才会生成价格，扫过多档可在价格冲击明细中核对。</p><p>双边报价按你选的顺序入簿。买价达到卖价时，排在簿中的对手报价定价；同价先来先成，余量可撤。费用为零，买入当日计入持仓，下一交易日转为可卖。</p><p>进入随机演示会创建两只系统账户。开始新一轮会删除上一轮的演示账本。随机演示每步自动提交或撤销一张单。每 40 步结算一个演示日，第 41 步起结转可卖股份。相同种子从头开始可重现整个交易过程。</p>`:`<p>历史交易回放既定的公开成交，未来行情按开盘前生成的市场订单流定价。你的委托参与账户撮合，影响个人成交、可用对手量和盈亏。两种模式的公开逐笔、成交量和 K 线均独立于用户订单。</p><p>开户后可在委托区播放行情，也可单步或向前快进。暂停时仍可在有效时段申报、撤单；已有可执行盘口可即刻成交，余单等待后续行情。</p><p>限价买入按 100 股整手申报，成交依对手价格和可成交量执行。买单冻结限价金额与预计费用；卖单冻结可卖股份。T+1 按交易日结转。</p><p>教学账户固定万分之 2.5 全佣，每张成交委托最低 5 元；过户费双向十万分之一，印花税卖出万分之五。各项累计到分，撤单免费。教学模式允许在任意时段即时撤回尚未成交的余量，含实盘集合竞价的禁撤时段。历史模式沿用本实验统一费率。</p>${mode==="sim"?"<p>盘后在 15:05 至 15:30 撮合收盘定价委托。买入限价须达到收盘价，卖出限价须低于或等于收盘价。符合条件的委托按申报先后排队，统一按当日收盘价成交。</p>":""}<p>单轮时钟只能向前。模拟快讯按市场时钟发布，暂停后停留在当前消息。</p>${mode==="sim"?"<p>重开当日会恢复本日开盘前的账户，撤回本轮全部当日操作，从 09:15 按新走势开始。</p>":"<p>完整底表可回放样本日真实逐笔。仅有日线时按开高低收和量额模拟，当场口径见行情栏。盘口及账户成交均为模拟。</p>"}`);
 $("audit").onclick=async()=>{const a=await get(api("sample"));modal("关于与数据",mode==="history"?`<p>本场口径：${escape(s.source)}。完整底表提供 2020-08-13 的工行真实逐笔；仅有日线的场次固定开高低收、量额，模拟盘中成交与盘口。账户成交均为模拟。资料和校验差异可在本地 Excel 查阅。</p>`:"<p>完整底表可回放样本日真实逐笔，只有日线时按日线推演。未来行情独立生成。详情及来源保存在同一份本地 Excel。</p>"+Object.entries(a.audit).map(([k,v])=>`<p><b>${escape(k)}</b><br>${escape(v)}</p>`).join("")+table(["真实样本时间","成交价","股数","成交序号"],a.rows.slice(0,8).map(r=>[r[0],fmt(r[1]),r[2],r[6]])))};
 let feedKey="";
 function refreshNews(){

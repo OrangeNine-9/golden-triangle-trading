@@ -312,6 +312,7 @@ def state_view(s):
     v["printCount"]=len(s["public"])
     v["source"]=("真实逐笔 · 模拟盘口" if uses_sample(s) else "真实日线 · 合成逐笔") if s["mode"]=="history" else ("双账户报价" if lab else "随机订单流")
     v["lastDay"]=historical()[0][-1]["date"]
+    v["acceptedKinds"]=m.accepted_kinds(s["mode"],s["t"])
     v["marketEnd"]=market_end(s)
     v["phase"]="连续竞价" if lab else m.phase(s["t"])
     if s["mode"]=="history" and s["closed"] is not None:

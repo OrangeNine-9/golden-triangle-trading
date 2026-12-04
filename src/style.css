@@ -1130,3 +1130,5 @@ body>header{background:#0d2538;color:#edf6fc;border-color:#234359}.brand{color:i
 
 .brand-lockup{display:grid;align-content:center;justify-items:start;line-height:1.12;gap:1px}.brand-lockup img{display:block;width:106px;height:auto}.brand:focus-visible{outline:2px solid #8cc8dd;outline-offset:3px}
 @media(max-width:650px){.brand-lockup img{width:89px}}
+
+.order-guide{margin:0 0 12px;padding:10px 12px;border-left:3px solid #29799e;background:#f0f6fa;border-radius:4px;color:#28475c}.guide-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.guide-head strong{font-size:.9rem}.order-guide p{margin:4px 0;color:#405d71;font-size:.85rem;line-height:1.5}.order-guide .link{padding:2px 0}.order-guide button:focus-visible{outline:2px solid #176ba0;outline-offset:2px}

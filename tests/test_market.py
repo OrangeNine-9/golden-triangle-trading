@@ -181,6 +181,27 @@ class TradingTests(unittest.TestCase):
             self.assertFalse(s["book"])
             self.assertFalse(list(m.active_orders(s)))
 
+    def test_history_account_fills_do_not_change_the_public_tape(self):
+        bars, ticks, _ = run.historical()
+        days = [next(b for b in bars if b["date"] == replay.SAMPLE),
+                next(b for b in bars if b["date"] > replay.SAMPLE)]
+        for bar in days:
+            with self.subTest(day=bar["date"]):
+                tape = replay.frames(bar, ticks)
+                idle = m.initial("history", bar["date"], bar["prev"])
+                run.advance(idle, tape, m.CONT)
+                active = copy.deepcopy(idle)
+                ask = min(q["p"] for q in active["book"].values() if q["side"] == m.SELL and q["avail"])
+                m.submit(active, dict(who=0, side=m.BUY, price=ask/100, qty=100))
+                self.assertEqual(m.holdings(active,0)["shares"], 100)
+                self.assertEqual(m.holdings(active,0)["sellable"], 0)
+                for target in (m.LUNCH, m.PM, m.END):
+                    run.advance(idle, tape, target)
+                    run.advance(active, tape, target)
+                    self.assertEqual(active["public"], idle["public"])
+                    self.assertEqual(m.bar(active), m.bar(idle))
+                self.assertEqual(idle["trades"], [])
+
     def test_user_trades_preserve_future_prints(self):
         tape = m.tape(42, 907, "震荡")
         idle = m.initial("sim", "2026-12-02", 907)
